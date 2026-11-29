@@ -1,0 +1,47 @@
+/* Dopayomi Lens: 取り込みの帯と小窓。本体の配色変数をそのまま使う */
+#lensbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
+  padding: 8px 16px; border-bottom: 1px solid var(--rule-soft);
+  background: var(--field); color: var(--ink);
+  font: 13px/1.5 var(--font-gothic);
+}
+.lens-status { flex: 1 1 280px; }
+.lens-status[data-kind="busy"]::before { content: "● "; color: var(--accent); animation: lensblink 1s steps(2) infinite; }
+.lens-status[data-kind="error"], .lens-status[data-kind="warn"] { color: var(--accent); }
+@keyframes lensblink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .lens-status[data-kind="busy"]::before { animation: none; } }
+.lens-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+#lensbar button, .lens-dialog button {
+  font: inherit; font-size: 13px; padding: 4px 10px; cursor: pointer;
+  background: var(--bg); color: var(--ink); border: 1px solid var(--rule-soft);
+}
+#lensbar button:hover, .lens-dialog button:hover { border-color: var(--ink); }
+.lens-dialog button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+#lensbar kbd { font-family: var(--sys-mono); font-size: 12px; padding: 0 4px; border: 1px solid var(--rule-soft); background: var(--bg); }
+body.immersive #lensbar { visibility: hidden; }
+
+.lens-modal {
+  position: fixed; inset: 0; z-index: 100; display: grid; place-items: center;
+  background: rgba(0, 0, 0, .35);
+}
+.lens-dialog {
+  width: min(640px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto;
+  background: var(--bg); color: var(--ink); border: 1px solid var(--rule); padding: 18px 20px;
+  font: 14px/1.6 var(--font-gothic);
+}
+.lens-dialog h2 { margin: 0 0 10px; font: 700 17px/1.4 var(--font-head); }
+.lens-dialog fieldset { border: 0; border-top: 1px solid var(--rule-soft); margin: 10px 0 0; padding: 8px 0 0; }
+.lens-dialog legend { font-weight: 700; padding: 0 6px 0 0; }
+.lens-dialog label { display: block; margin: 4px 0; }
+.lens-dialog input[type="password"], .lens-dialog select, .lens-dialog input[type="number"] {
+  font: inherit; background: var(--field); color: var(--ink); border: 1px solid var(--rule-soft); padding: 3px 6px;
+}
+.lens-dialog input[type="password"] { width: 100%; max-width: 360px; }
+.lens-dialog input[type="number"] { width: 6em; }
+.lens-dialog .hint { color: var(--muted); font-size: 12px; margin: 2px 0 6px; }
+.lens-row { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+.lens-cropwrap { position: relative; margin-top: 8px; cursor: crosshair; user-select: none; touch-action: none; border: 1px solid var(--rule-soft); }
+.lens-cropwrap img { display: block; width: 100%; height: auto; pointer-events: none; }
+.lens-rect { position: absolute; border: 2px solid var(--accent); background: rgba(139, 42, 44, .12); box-shadow: 0 0 0 9999px rgba(0, 0, 0, .25); pointer-events: none; }
+.lens-dialog .lens-err { color: var(--accent); }
+.lens-dialog .lens-err:empty { display: none; }
