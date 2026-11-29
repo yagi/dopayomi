@@ -141,8 +141,8 @@ body.immersive { overflow: hidden; }
   grid-template-columns: 1fr auto 1fr;   /* 中央列＝句読点を除いた本体。前後の記号は左右の列に逃がす */
   align-items: baseline;                 /* 列ごとに文字の大きさが違っても、ベースラインで揃える */
 }
-#chunk .lead { text-align: right; }
-#chunk .trail { text-align: left; }
+#chunk .lead { text-align: end; }     /* 論理方向で書くので、縦書きでも前の記号は中心の手前（上）に寄る */
+#chunk .trail { text-align: start; }
 #chunk .kana { font-size: calc(1em * var(--fs-kana, 1) / var(--fs-kanji, 1)); }
 /* 表示窓の書体: 自動はテーマのまま。明朝・ゴシックを選ぶとテーマより優先する */
 .stage.f-mincho #chunk { font-family: var(--sys-mincho); }
@@ -491,6 +491,25 @@ textarea[readonly] { color: var(--muted); }
 [data-skin="night"] .book.current::before { width: 1px; }
 [data-skin="night"] .addform { border-color: var(--rule); }
 [data-skin="night"] kbd { border-color: var(--rule); }
+/* 縦書き（試作）: 表示窓を縦長にして、文字を縦に流す。
+   グリッドの列は書字方向（縦書きでは上下）に沿うので、中央揃えの仕組みはそのまま使える */
+.stage.vert { height: min(72vh, 600px); }
+.stage.vert #chunk {
+  writing-mode: vertical-rl;
+  width: auto; height: 100%;
+  font-size: calc(clamp(26px, 6.4vh, 58px) * var(--fs-kanji, 1));
+  text-combine-upright: digits 2;   /* 2桁の数字は縦中横（対応ブラウザのみ） */
+}
+.stage.vert #chunk .rt {   /* ルビは親文字の右に */
+  left: 100%; top: 50%; bottom: auto; transform: translateY(-50%);
+  padding: 0 0 0 .15em;
+}
+/* 中央の目印は左右から差す横線に */
+:root .stage.vert::before, :root .stage.vert::after {
+  left: auto; top: 50%; bottom: auto; width: 20px; height: 2px; margin: -1px 0 0 0;
+}
+:root .stage.vert::before { left: calc(50% - 70px); }
+:root .stage.vert::after { right: calc(50% - 70px); }
 </style>
 </head>
 <body>
@@ -583,6 +602,13 @@ textarea[readonly] { color: var(--muted); }
           <input type="radio" name="sfont" id="f-auto" value="auto" checked><label for="f-auto">自動</label>
           <input type="radio" name="sfont" id="f-mincho" value="mincho"><label for="f-mincho">明朝</label>
           <input type="radio" name="sfont" id="f-gothic" value="gothic"><label for="f-gothic">ゴシック</label>
+        </div>
+      </div>
+      <div class="field">
+        <span class="label">表示窓の向き</span>
+        <div class="seg" role="radiogroup" aria-label="表示窓の向き">
+          <input type="radio" name="dir" id="d-h" value="h" checked><label for="d-h">横書き</label>
+          <input type="radio" name="dir" id="d-v" value="v"><label for="d-v">縦書き</label>
         </div>
       </div>
       <div class="row">
@@ -1083,7 +1109,7 @@ if (typeof module !== 'undefined') module.exports = { segment: segment, duration
   // スマホ（指で操作する小さな画面）では文字を大きめに始める
   var isPhone = false;
   try { isPhone = window.matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) <= 760; } catch (e) {}
-  var st = { v3: true, v4: true, v5: true, mode: 'bunsetsu', cpm: 1300, maxLen: 5, pause: 1.2, sfont: 'auto', immersive: true, autofull: false, skin: 'dopa', ruby: true, follow: true, fsKanji: 70, fsKana: 65, merge: true, terms: '', auto: true, book: 'sample' };
+  var st = { v3: true, v4: true, v5: true, mode: 'bunsetsu', cpm: 1300, maxLen: 5, pause: 1.2, sfont: 'auto', dir: 'h', immersive: true, autofull: false, skin: 'dopa', ruby: true, follow: true, fsKanji: 70, fsKana: 65, merge: true, terms: '', auto: true, book: 'sample' };
   if (isPhone) { st.fsKanji = 100; st.fsKana = 90; }
   var legacyText = null;   // 書棚ができる前に保存していた本文（あれば「前回の本文」として書棚に移す）
   try {
@@ -1335,7 +1361,8 @@ if (typeof module !== 'undefined') module.exports = { segment: segment, duration
     el.maxLenLabel.textContent = st.mode === 'fixed' ? '1区切りの字数' : phraseMode() ? '1区切りの目安' : '1区切りの上限';
     el.maxLenHint.textContent = MAXLEN_HINTS[st.mode];
     el.pause.value = st.pause; el.pauseOut.textContent = st.pause === 0 ? 'なし' : '×' + st.pause.toFixed(1);
-    el.ruby.checked = st.ruby; el.stage.classList.toggle('noruby', !st.ruby); el.immersive.checked = st.immersive; el.autofull.checked = st.autofull; el.follow.checked = st.follow; el.merge.checked = st.merge; el.merge.disabled = !phraseMode(); el.auto.checked = st.auto; el.auto.disabled = el.terms.disabled = !phraseMode(); if (el.terms.value !== st.terms) el.terms.value = st.terms; el.stage.classList.toggle('f-mincho', st.sfont === 'mincho'); el.stage.classList.toggle('f-gothic', st.sfont === 'gothic');
+    el.ruby.checked = st.ruby; el.stage.classList.toggle('noruby', !st.ruby); el.immersive.checked = st.immersive; el.autofull.checked = st.autofull; el.follow.checked = st.follow; el.merge.checked = st.merge; el.merge.disabled = !phraseMode(); el.auto.checked = st.auto; el.auto.disabled = el.terms.disabled = !phraseMode(); if (el.terms.value !== st.terms) el.terms.value = st.terms; el.stage.classList.toggle('f-mincho', st.sfont === 'mincho'); el.stage.classList.toggle('f-gothic', st.sfont === 'gothic'); el.stage.classList.toggle('vert', st.dir === 'v');
+    var dr = document.querySelector('input[name="dir"][value="' + st.dir + '"]'); if (dr) dr.checked = true;
     var sf = document.querySelector('input[name="sfont"][value="' + st.sfont + '"]'); if (sf) sf.checked = true; el.fsKanji.value = st.fsKanji; el.fsKanjiOut.textContent = st.fsKanji + '%';
     el.fsKana.value = st.fsKana; el.fsKanaOut.textContent = st.fsKana + '%';
     el.stage.style.setProperty('--fs-kanji', st.fsKanji / 100); el.stage.style.setProperty('--fs-kana', st.fsKana / 100);
@@ -1394,6 +1421,9 @@ if (typeof module !== 'undefined') module.exports = { segment: segment, duration
   el.ruby.addEventListener('change', function () { st.ruby = el.ruby.checked; syncUI(); save(); });
   document.querySelectorAll('input[name="sfont"]').forEach(function (r) {
     r.addEventListener('change', function () { st.sfont = r.value; syncUI(); save(); });
+  });
+  document.querySelectorAll('input[name="dir"]').forEach(function (r) {
+    r.addEventListener('change', function () { st.dir = r.value; syncUI(); show(); save(); });
   });
   document.querySelectorAll('input[name="skin"]').forEach(function (r) {
     r.addEventListener('change', function () { st.skin = r.value; syncUI(); show(); save(); });
