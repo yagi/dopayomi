@@ -69,9 +69,13 @@ T = max(250 × 900 ÷ 速度, 0.85 × n × u) + p × s
 
 - **入れ方**: `chrome://extensions` でデベロッパーモードをオンにし、「パッケージ化されていない拡張機能を読み込む」で `lens/` を選びます。
 - **更新**: `git pull` してから、`chrome://extensions` で Dopayomi Lens の再読み込みボタンを押します。フォルダの場所を変えなければ、取得済みのモデルと設定はそのまま残ります。
-- **本体の変更を取り込む**: 読み画面は `index.html` から作っています。本体を変えたら `python3 lens/tools/build.py` で組み直します。
+- **本体の変更を取り込む**: 読み画面は `index.html` と `seg.js` から作っています。本体を変えたら `python3 lens/tools/build.py` で組み直します。
 
 使い方と仕組みは `lens/README.md` にあります。
+
+## ファイルの構成
+
+区切り方・表示時間・青空文庫テキストの整形は `seg.js` にあります。DOM に依存しないので、Node からも `require('./seg.js')` で使えます（文節モードでは `budoux-ja.js` のパーサーを `opts.parser` に渡します）。画面と操作は `index.html` です。
 
 ## ビルド
 

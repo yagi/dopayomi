@@ -20,13 +20,16 @@ def rep(s, a, b):
 # 計測用スクリプトは外す
 h = re.sub(r'<script>\s*// アクセス数の計測.*?</script>\n', '', h, flags=re.S)
 
-# インラインのスクリプトを順に外部ファイルへ
+# 区切りのロジック（seg.js）は拡張では seglib.js として置く
+h = rep(h, '<script src="seg.js"></script>', '<script src="seglib.js"></script>')
+seglib = open(os.path.join(SRC, 'seg.js'), encoding='utf-8').read()
+
+# インラインのスクリプト（画面と操作）を外部ファイルへ
 names = ['seglib.js', 'app.js']
-blocks = list(re.finditer(r'<script(?: id="seglib")?>(.*?)</script>', h, flags=re.S))
-assert len(blocks) == 2, len(blocks)
-codes = [m.group(1) for m in blocks]
-for m, name in zip(reversed(blocks), reversed(names)):
-    h = h[:m.start()] + '<script src="%s"></script>' % name + h[m.end():]
+blocks = list(re.finditer(r'<script>(.*?)</script>', h, flags=re.S))
+assert len(blocks) == 1, len(blocks)
+codes = [seglib, blocks[0].group(1)]
+h = h[:blocks[0].start()] + '<script src="app.js"></script>' + h[blocks[0].end():]
 
 app = codes[1]
 
