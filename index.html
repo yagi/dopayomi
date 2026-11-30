@@ -495,21 +495,22 @@ textarea[readonly] { color: var(--muted); }
 [data-skin="night"] .addform { border-color: var(--rule); }
 [data-skin="night"] kbd { border-color: var(--rule); }
 /* 縦書き（試作）: 表示窓を縦長にして、文字を縦に流す。
-   グリッドの列は書字方向（縦書きでは上下）に沿うので、中央揃えの仕組みはそのまま使える */
-.stage.vert { height: min(72vh, 600px); }
+   グリッドの列は書字方向（縦書きでは上下）に沿う。横書きは中央揃え、縦書きは上端揃え */
+.stage.vert { height: min(72vh, 600px); --v-top: 22%; }   /* --v-top: 縦書きで本体の頭を揃える位置（表示窓の上からの割合） */
 .stage.vert #chunk {
   writing-mode: vertical-rl;
   width: auto; height: 100%;
   font-size: calc(clamp(26px, 6.4vh, 58px) * var(--fs-kanji, 1));
   text-combine-upright: digits 2;   /* 2桁の数字は縦中横（対応ブラウザのみ） */
+  grid-template-columns: var(--v-top) auto 1fr;   /* 中央揃えではなく上端揃え: 本体はいつも同じ高さから始まり、前の記号はその上にはみ出す */
 }
 .stage.vert #chunk .rt {   /* ルビは親文字の右に */
   left: 100%; top: 50%; bottom: auto; transform: translateY(-50%);
   padding: 0 0 0 .15em;
 }
-/* 中央の目印は左右から差す横線に */
+/* 目印は左右から差す横線にして、本体の頭の高さに置く */
 :root .stage.vert::before, :root .stage.vert::after {
-  left: auto; top: 50%; bottom: auto; width: 20px; height: 2px; margin: -1px 0 0 0;
+  left: auto; top: var(--v-top); bottom: auto; width: 20px; height: 2px; margin: -1px 0 0 0;
 }
 :root .stage.vert::before { left: calc(50% - 70px); }
 :root .stage.vert::after { right: calc(50% - 70px); }
