@@ -1,9 +1,10 @@
 // Dopayomi 端末版（M5StickS3）
 //
 // 操作
-//   正面のボタン(A, G11): 停止画面で押すと再生 / 再生中に押すと位置を保存して眠る
+//   正面のボタン(A, G11): 停止画面で押すと再生 / 再生中に押すと一時停止（停止画面に戻る）
 //                         眠っている間に押すと起きて、文の頭から続きを再生
-//   右側面のボタン(B, G12): 再生中に押すと速度を切り替え（毎分900〜1800字、150字刻み）
+//   右側面のボタン(B, G12): 停止画面で押すと速度を切り替え（毎分900〜1800字、150字刻み）
+//   停止画面のまま30秒たつと、位置を保存して眠る
 //   USB: ブラウザ（device/index.html）から本の転送と位置の同期。つながっている間は眠らない
 //
 // データの形と通信は device/FORMAT.md を参照。
@@ -21,7 +22,7 @@
 // ---------- 設定 ----------
 static constexpr gpio_num_t WAKE_PIN = GPIO_NUM_11;   // 正面のボタン
 static constexpr int SCREEN_ROT = 3;                  // 診断で決めた向き
-static constexpr uint32_t IDLE_SLEEP_MS = 90 * 1000;  // 停止画面で放置したら眠る
+static constexpr uint32_t IDLE_SLEEP_MS = 30 * 1000;  // 停止画面で放置したら眠る
 static constexpr int SPEED_MIN = 900, SPEED_MAX = 1800, SPEED_STEP = 150;
 static const float RAMP[] = {1.6f, 1.4f, 1.2f, 1.1f};  // 再開直後の助走（表示時間の倍率）
 static constexpr int RAMP_N = sizeof(RAMP) / sizeof(RAMP[0]);
@@ -306,15 +307,11 @@ static void stepPlaying() {
   ++pos;
 }
 
-static void cycleSpeed() {
+static void cycleSpeed() {   // 停止画面で使う。新しい速さは停止画面の3行目に出る
   cpm += SPEED_STEP;
   if (cpm > SPEED_MAX) cpm = SPEED_MIN;
   prefs.putInt("cpm", cpm);
-  char s[24];
-  snprintf(s, sizeof(s), "毎分%d字", cpm);
-  drawLines(s);
-  nextAt = millis() + 700;
-  pos = shown;   // 速度の表示で隠れた区切りをもう一度出す
+  drawIdle();
 }
 
 // ---------- USB での通信 ----------
@@ -457,16 +454,15 @@ void loop() {
   pollSerial();
 
   if (mode == Mode::Playing) {
-    if (M5.BtnA.wasPressed()) {
+    if (M5.BtnA.wasPressed()) {   // 一時停止して停止画面へ（30秒そのままなら眠る）
       stopPlaying();
-      if (usbPlugged()) drawIdle();   // USB がつながっている間は眠らず、受信を待つ
-      else goToSleep();
+      drawIdle();
       return;
     }
-    if (M5.BtnB.wasPressed()) cycleSpeed();
     stepPlaying();
   } else {
     if (M5.BtnA.wasPressed() && hdr) startPlaying();
+    else if (M5.BtnB.wasPressed() && hdr) { cycleSpeed(); idleSince = millis(); }
     else if (usbPlugged()) idleSince = millis();
     else if (millis() - idleSince > IDLE_SLEEP_MS) goToSleep();
   }
