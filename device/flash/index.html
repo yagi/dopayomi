@@ -24,6 +24,15 @@
   <p class="muted">M5StickS3 用。PC の Chrome か Edge で開いてください（iPhone・Safari は非対応）。</p>
 
   <div class="box">
+    <h2 style="margin-top:0">Dopayomi 端末版（試作）</h2>
+    <p>本を流して読むためのファームです。本は<a href="../" style="color:#22e6ff">端末に送る</a>ページから送ります。</p>
+    <esp-web-install-button manifest="reader.json">
+      <span slot="unsupported">このブラウザは書き込みに対応していません。PC の Chrome か Edge で開いてください。</span>
+      <span slot="not-allowed">このページは https で開く必要があります。</span>
+    </esp-web-install-button>
+  </div>
+
+  <div class="box">
     <h2 style="margin-top:0">診断用ファーム</h2>
     <p>ボタン・画面の向き・スリープからの復帰・寝ている間の電池の減りを確かめるためのものです。</p>
     <esp-web-install-button manifest="diag.json">

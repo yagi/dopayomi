@@ -1,0 +1,431 @@
+// Dopayomi 端末に送る: 本を区切って端末用のデータ（book.bin）を作り、USB（Web Serial）で送る。読んだ位置も同期する。
+// 区切りは Dopayomi 本体と同じ seg.js を使い、設定（localStorage の rsvp-ja-2）と読んだ位置（dopayomi-progress）も本体と共有する。
+// データの形と通信は FORMAT.md を参照。
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+
+  // ================= 本体と共有しているもの =================
+  // 本体の index.html と同じ既定値・同じ保存先。本体側を変えたらここも合わせる
+  var ST_DEFAULT = { mode: 'bunsetsu', cpm: 1300, maxLen: 5, pause: 1.2, sfont: 'auto', skin: 'dopa', fsKanji: 70, fsKana: 65, merge: true, terms: '', auto: true };
+  var st = Object.assign({}, ST_DEFAULT);
+  try { Object.assign(st, JSON.parse(localStorage.getItem('rsvp-ja-2') || 'null') || {}); } catch (e) {}
+  var PROG_KEY = 'dopayomi-progress';
+  function loadProgress() { try { return JSON.parse(localStorage.getItem(PROG_KEY) || '{}') || {}; } catch (e) { return {}; } }
+  function saveProgressOf(id, p) {   // 本体が開いていると、本体の保存で上書きされることがある
+    var all = loadProgress(); all[id] = p;
+    try { localStorage.setItem(PROG_KEY, JSON.stringify(all)); } catch (e) {}
+  }
+  function hashText(s) {   // 本体の hashText() と同じ（FNV-1a 32bit）
+    var x = 0x811c9dc5;
+    for (var i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 0x01000193) >>> 0; }
+    return s.length + ':' + x.toString(16);
+  }
+  function assignStarts(chunks, text) {   // 本体の assignStarts() と同じ
+    var p = 0;
+    chunks.forEach(function (c) {
+      while (p < text.length && /\s/.test(text[p])) p++;
+      c.start = p;
+      for (var k = 0; k < c.t.length && p < text.length; k++) {
+        while (p < text.length && /\s/.test(text[p]) && !/\s/.test(c.t[k])) p++;
+        p++;
+      }
+    });
+  }
+  function rubyBases(text, ruby) {   // 本体の rubyBases() と同じ
+    var seen = {}, out = [];
+    (ruby || []).forEach(function (r) {
+      var t = text.slice(r[0], r[1]);
+      if (t.length >= 2 && !seen[t]) { seen[t] = 1; out.push(t); }
+    });
+    return out;
+  }
+
+  // ================= 書棚 =================
+  var books = [], sel = null;
+  function dbOpen() {
+    return new Promise(function (res) {
+      try {
+        var r = indexedDB.open('dopayomi', 1);
+        r.onupgradeneeded = function () { r.result.createObjectStore('books', { keyPath: 'id' }); };
+        r.onsuccess = function () { res(r.result); };
+        r.onerror = function () { res(null); };
+      } catch (e) { res(null); }
+    });
+  }
+  function userBooks() {
+    return dbOpen().then(function (db) {
+      if (!db) return [];
+      return new Promise(function (res) {
+        try {
+          var q = db.transaction('books', 'readonly').objectStore('books').getAll();
+          q.onsuccess = function () { res(q.result || []); };
+          q.onerror = function () { res([]); };
+        } catch (e) { res([]); }
+      });
+    });
+  }
+  function loadShelf() {
+    var bundled = fetch('../books/index.json').then(function (r) { return r.ok ? r.json() : []; }).catch(function () { return []; });
+    return Promise.all([bundled, userBooks()]).then(function (r) {
+      books = r[1].map(function (b) { return { id: b.id, title: b.title, author: b.author, kind: 'user', text: b.text, ruby: b.ruby || [] }; })
+        .concat(r[0].map(function (b) { return { id: b.id, title: b.title, author: b.author, kind: 'aozora' }; }));
+      renderShelf();
+    });
+  }
+  function loadText(b) {
+    if (typeof b.text === 'string') return Promise.resolve(b);
+    var ruby = fetch('../books/' + b.id + '.ruby.json').then(function (r) { return r.ok ? r.json() : []; }).catch(function () { return []; });
+    return fetch('../books/' + b.id + '.txt').then(function (r) {
+      if (!r.ok) throw new Error(r.status);
+      return r.text();
+    }).then(function (t) {
+      return ruby.then(function (rb) { b.ruby = rb; b.text = t.replace(/\n+$/, ''); return b; });
+    });
+  }
+  function pctText(p) { return !p ? '未読' : p.done ? '読了' : Math.max(1, Math.round((p.pct || 0) * 100)) + '%'; }
+  function renderShelf() {
+    var prog = loadProgress(), ul = $('shelf');
+    ul.textContent = '';
+    books.forEach(function (b) {
+      var li = document.createElement('li');
+      if (sel && sel.id === b.id) li.className = 'sel';
+      var t = document.createElement('span'); t.className = 't';
+      t.textContent = (b.title || '（無題）') + (b.author ? '　' + b.author : '') + (b.kind === 'user' ? '（追加）' : '');
+      var s = document.createElement('span'); s.className = 's';
+      var marks = [pctText(prog[b.id])];
+      if (dev && dev.id === b.id) marks.push('端末に入っている');
+      s.textContent = marks.join('・');
+      li.appendChild(t); li.appendChild(s);
+      li.addEventListener('click', function () { select(b); });
+      ul.appendChild(li);
+    });
+  }
+
+  // ================= 区切り =================
+  var kuro = null;
+  function loadKuromoji() {   // 品詞モードのときだけ
+    if (kuro) return kuro;
+    kuro = new Promise(function (res) {
+      var s = document.createElement('script');
+      s.src = '../kuromoji.js';
+      s.onload = function () {
+        window.kuromoji.builder({ dicPath: '../dict/' }).build(function (err, tk) { res(err ? null : tk); });
+      };
+      s.onerror = function () { res(null); };
+      document.head.appendChild(s);
+    });
+    return kuro;
+  }
+  function segmentBook(b) {
+    var pre = st.mode === 'pos' ? loadKuromoji() : Promise.resolve(null);
+    return pre.then(function (tk) {
+      var mode = st.mode === 'pos' && !tk ? 'bunsetsu' : st.mode;
+      var parser = st.mode === 'pos' && tk ? { parse: function (s) { return posPhrases(tk.tokenize(s)); } } : window.BudouXJa;
+      var terms = (st.terms || '').split(/[\s、,，]+/).filter(Boolean).concat(rubyBases(b.text, b.ruby));
+      var chunks = segment(b.text, mode, st.maxLen, { merge: st.merge, parser: parser, auto: st.auto, terms: terms });
+      assignStarts(chunks, b.text);
+      return chunks;
+    });
+  }
+
+  // ================= 文字の画像 =================
+  var COLORS = [   // 本体の見た目の「表示窓」の色
+    { id: 'dopa', name: 'ドパ（黒地に白）', fg: '#fbf6ff', bg: '#000000' },
+    { id: 'tachisto', name: '計器', fg: '#f1eee2', bg: '#121211' },
+    { id: 'night', name: '夜', fg: '#e2ddd2', bg: '#0c0c0d' },
+    { id: 'paper', name: '紙（白地に黒）', fg: '#1e1d1a', bg: '#f6f4ef' },
+    { id: 'classic', name: '標準', fg: '#1b2330', bg: '#ffffff' }
+  ];
+  var FONTS = {
+    gothic: '"Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", YuGothic, Meiryo, "Noto Sans JP", "Noto Sans CJK JP", sans-serif',
+    mincho: '"Hiragino Mincho ProN", "Yu Mincho", YuMincho, "Noto Serif JP", "Noto Serif CJK JP", serif'
+  };
+  var RE_KANA = /[ぁ-ヿ、。，．！？!?…‥「」『』（）()\[\]【】〈〉《》“”‘’:：・,.;；]/;   // 本体でかなの大きさを使う文字
+  var RE_LEAD = /^[「『（(\[【〈《“‘、。，．！？!?…‥,.;；:：・\s]+/;   // 本体の show() と同じ
+  var RE_TRAIL = /[」』）)\]】〉》”’、。，．！？!?…‥,.;；:：・\s]+$/;
+  var view = { color: null, font: 'gothic', size: 40 };
+  function defaultSize() { return Math.max(24, Math.min(64, Math.floor(232 / (st.maxLen * 1.15) / 2) * 2)); }
+
+  function glyphMaker() {
+    var H = Math.round(view.size * 1.25), cache = {}, list = [];
+    var cv = document.createElement('canvas'), ctx = cv.getContext('2d', { willReadFrequently: true });
+    function get(ch) {
+      if (cache[ch] !== undefined) return cache[ch];
+      var px = RE_KANA.test(ch) ? view.size * st.fsKana / st.fsKanji : view.size;
+      var font = '700 ' + px.toFixed(1) + 'px ' + FONTS[view.font];
+      ctx.font = font;
+      var w = Math.max(1, Math.ceil(ctx.measureText(ch).width));
+      if (/\s/.test(ch)) w = Math.round(view.size / 3);
+      cv.width = w; cv.height = H;
+      ctx.font = font; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = '#fff';
+      ctx.clearRect(0, 0, w, H);
+      if (!/\s/.test(ch)) ctx.fillText(ch, 0, Math.round(H * 0.8));
+      var a = ctx.getImageData(0, 0, w, H).data, rb = (w + 3) >> 2, bits = new Uint8Array(rb * H);
+      for (var y = 0; y < H; y++) for (var x = 0; x < w; x++) {
+        var v = a[(y * w + x) * 4 + 3] >> 6;   // 濃さを 0〜3 に
+        if (v) bits[y * rb + (x >> 2)] |= v << (6 - 2 * (x & 3));
+      }
+      cache[ch] = list.length;
+      list.push({ w: w, bits: bits });
+      return cache[ch];
+    }
+    return { H: H, get: get, list: list };
+  }
+
+  function unitParts(t) {
+    var lead = (t.match(RE_LEAD) || [''])[0], rest = t.slice(lead.length);
+    var trail = (rest.match(RE_TRAIL) || [''])[0];
+    if (lead.length + trail.length >= t.length) lead = trail = '';
+    return { lead: lead.length, trail: trail.length };
+  }
+  function pauseKind(c) {   // seg.js の duration() と同じ判定
+    if (c.para) return 3;
+    if (/[。．！？!?…]/.test(c.t.slice(-2))) return 2;
+    if (/[、，,;；]$/.test(c.t)) return 1;
+    return 0;
+  }
+  function rgb565(hex) {
+    var n = parseInt(hex.slice(1), 16);
+    return ((n >> 19) & 31) << 11 | ((n >> 10) & 63) << 5 | ((n >> 3) & 31);
+  }
+  function encodeBook(b, chunks) {
+    var g = glyphMaker(), units = [];
+    chunks.forEach(function (c, i) {
+      var ids = Array.from(c.t).map(g.get);
+      var prev = chunks[i - 1];
+      var first = i === 0 || prev.para || /[。．！？!?…]/.test(prev.t.slice(-2));
+      var pp = unitParts(c.t);
+      units.push({ flags: (first ? 1 : 0) | (c.para ? 2 : 0), pause: pauseKind(c), n: plainLen(c.t), start: c.start, ids: ids,
+                   lead: Array.from(c.t.slice(0, pp.lead)).length, trail: Array.from(c.t.slice(c.t.length - pp.trail)).length });
+    });
+    var gIdx = 8 * g.list.length, gData = 0;
+    g.list.forEach(function (x) { gData += x.bits.length; });
+    var uIdx = 4 * units.length, uData = 0;
+    units.forEach(function (u) { uData += 12 + 2 * u.ids.length; });
+    var HDR = 256, total = HDR + gIdx + gData + uIdx + uData;
+    var buf = new ArrayBuffer(total), dv = new DataView(buf), u8 = new Uint8Array(buf);
+    var o = { gi: HDR, gd: HDR + gIdx, ui: HDR + gIdx + gData, ud: HDR + gIdx + gData + uIdx };
+    function str(at, s, max) { var e = new TextEncoder().encode(s); u8.set(e.slice(0, max - 1), at); }
+    u8.set([68, 80, 89, 49], 0);   // DPY1
+    dv.setUint16(4, 1, true); dv.setUint16(6, g.H, true);
+    dv.setUint32(8, g.list.length, true); dv.setUint32(12, units.length, true);
+    dv.setUint32(16, o.gi, true); dv.setUint32(20, o.gd, true); dv.setUint32(24, o.ui, true); dv.setUint32(28, o.ud, true);
+    dv.setUint32(32, b.text.length, true);
+    dv.setUint16(36, Math.round(st.pause * 100), true); dv.setUint16(38, st.cpm, true);
+    dv.setUint16(40, rgb565(view.color.fg), true); dv.setUint16(42, rgb565(view.color.bg), true);
+    str(56, b.id, 64); str(120, hashText(b.text), 24); str(144, b.title || '', 112);
+    var p = 0;
+    g.list.forEach(function (x, i) {
+      dv.setUint16(o.gi + 8 * i, x.w, true); dv.setUint32(o.gi + 8 * i + 4, p, true);
+      u8.set(x.bits, o.gd + p); p += x.bits.length;
+    });
+    p = 0;
+    units.forEach(function (u, i) {
+      dv.setUint32(o.ui + 4 * i, p, true);
+      var at = o.ud + p;
+      u8[at] = u.flags; u8[at + 1] = u.pause; dv.setUint16(at + 2, u.n, true); dv.setUint32(at + 4, u.start, true);
+      dv.setUint16(at + 8, u.ids.length, true); u8[at + 10] = u.lead; u8[at + 11] = u.trail;
+      u.ids.forEach(function (id, k) { dv.setUint16(at + 12 + 2 * k, id, true); });
+      p += 12 + 2 * u.ids.length;
+    });
+    return { bytes: u8, glyphs: g.list.length, units: units.length, H: g.H };
+  }
+
+  // 端末と同じ置き方で 1 区切りを描く（プレビュー用）
+  function drawPreview(t) {
+    var cv = $('preview'), ctx = cv.getContext('2d');
+    var g = glyphMaker(), chars = Array.from(t), ids = chars.map(g.get), pp = unitParts(t);
+    var leadN = Array.from(t.slice(0, pp.lead)).length, trailN = Array.from(t.slice(t.length - pp.trail)).length;
+    var total = 0, leadW = 0, coreW = 0;
+    ids.forEach(function (id, k) { var w = g.list[id].w; total += w; if (k < leadN) leadW += w; else if (k < ids.length - trailN) coreW += w; });
+    var x0 = Math.floor((240 - coreW) / 2) - leadW, scale = 1, M = 4;
+    if (x0 < M || x0 + total > 240 - M) { scale = total > 232 ? 232 / total : 1; x0 = Math.floor((240 - total * scale) / 2); }
+    var y0 = Math.floor((135 - g.H) / 2), img = ctx.createImageData(240, 135), fg = view.color.fg, bg = view.color.bg;
+    function c(hex, i) { return parseInt(hex.slice(1 + 2 * i, 3 + 2 * i), 16); }
+    for (var i = 0; i < 240 * 135; i++) { img.data[i * 4] = c(bg, 0); img.data[i * 4 + 1] = c(bg, 1); img.data[i * 4 + 2] = c(bg, 2); img.data[i * 4 + 3] = 255; }
+    var gx = 0;
+    ids.forEach(function (id) {
+      var gl = g.list[id], rb = (gl.w + 3) >> 2;
+      for (var sx = Math.floor(gx * scale); sx < Math.floor((gx + gl.w) * scale); sx++) {
+        var xx = Math.floor(sx / scale) - gx;
+        if (xx < 0 || xx >= gl.w) continue;
+        for (var yy = 0; yy < g.H; yy++) {
+          var v = (gl.bits[yy * rb + (xx >> 2)] >> (6 - 2 * (xx & 3))) & 3;
+          if (!v) continue;
+          var X = x0 + sx, Y = y0 + yy;
+          if (X < 0 || X >= 240 || Y < 0 || Y >= 135) continue;
+          var q = (Y * 240 + X) * 4;
+          for (var ch = 0; ch < 3; ch++) img.data[q + ch] = Math.round((c(bg, ch) * (3 - v) + c(fg, ch) * v) / 3);
+        }
+      }
+      gx += gl.w;
+    });
+    ctx.putImageData(img, 0, 0);
+  }
+  var previewChunks = null;
+  function refreshPreview() {
+    $('sizeOut').textContent = view.size + 'px';
+    var list = previewChunks || [{ t: 'はっきりと' }, { t: '感じることができる。' }];
+    var longest = list.slice(0, 400).reduce(function (a, c) { return c.t.length > a.length ? c.t : a; }, '');
+    var sample = list.length > 3 ? list[Math.min(3, list.length - 1)].t : list[0].t;
+    drawPreview(sample);
+    $('previewNote').textContent = '実寸の2倍で表示。収まらない区切りは横に縮めて出します（例: 「' + longest + '」）。';
+  }
+
+  // ================= USB（Web Serial） =================
+  var port = null, reader = null, lines = [], waiters = [], rxBuf = '', dev = null;
+  function setStatus(s) { $('status').innerHTML = s; }
+  function log(s) { $('log').textContent = s; }
+  function pump() {
+    reader.read().then(function (r) {
+      if (r.done) return;
+      rxBuf += new TextDecoder().decode(r.value, { stream: true });
+      var i;
+      while ((i = rxBuf.indexOf('\n')) >= 0) {
+        var line = rxBuf.slice(0, i).replace(/\r$/, ''); rxBuf = rxBuf.slice(i + 1);
+        if (waiters.length) waiters.shift()(line); else lines.push(line);
+      }
+      pump();
+    }, function () { disconnected(); });
+  }
+  function readLine(ms) {
+    if (lines.length) return Promise.resolve(lines.shift());
+    return new Promise(function (res, rej) {
+      var w = function (l) { clearTimeout(t); res(l); };
+      var t = setTimeout(function () { var k = waiters.indexOf(w); if (k >= 0) waiters.splice(k, 1); rej(new Error('端末から返事がありません')); }, ms || 3000);
+      waiters.push(w);
+    });
+  }
+  function write(data) {
+    var w = port.writable.getWriter();
+    return w.write(typeof data === 'string' ? new TextEncoder().encode(data) : data).then(function () { w.releaseLock(); });
+  }
+  function command(s, ms) { lines = []; return write(s + '\n').then(function () { return readLine(ms); }); }
+
+  function connect() {
+    if (!('serial' in navigator)) { log('このブラウザは USB での接続に対応していません。PC の Chrome か Edge で開いてください。'); return; }
+    navigator.serial.requestPort({ filters: [{ usbVendorId: 0x303a }] }).then(function (p) {
+      port = p;
+      return port.open({ baudRate: 115200 });
+    }).then(function () {
+      reader = port.readable.getReader();
+      pump();
+      $('connect').textContent = '切断';
+      return new Promise(function (r) { setTimeout(r, 300); });
+    }).then(sync).catch(function (e) {
+      if (e && e.name === 'NotFoundError') return;   // 選ぶ画面を閉じた
+      log('つなげませんでした: ' + (e.message || e) + '\n端末の画面が消えている（眠っている）ときは、正面のボタンで起こしてから、もう一度押してください。');
+    });
+  }
+  function disconnect() {
+    var p = port; port = null; dev = null;
+    if (reader) { reader.cancel().catch(function () {}); reader = null; }
+    if (p) p.close().catch(function () {});
+    disconnected();
+  }
+  function disconnected() {
+    port = null; dev = null;
+    $('connect').textContent = '端末につなぐ';
+    setStatus('つながっていません');
+    updateSend(); renderShelf();
+  }
+
+  // 読んだ位置の同期: 先まで読んでいる方を採る
+  function sync() {
+    return command('INFO').then(function (l) {
+      dev = JSON.parse(l);
+      if (!dev.id) { setStatus('<b>つながりました</b>（本は入っていません）'); log(''); updateSend(); renderShelf(); return; }
+      var b = books.filter(function (x) { return x.id === dev.id; })[0];
+      var name = b ? '「' + b.title + '」' : '（この書棚にない本）';
+      setStatus('<b>つながりました</b>　' + name + ' ' + (dev.done ? '読了' : ''));
+      updateSend(); renderShelf();
+      if (!b) { log('端末の本はこの書棚にないので、位置は同期しませんでした。'); return; }
+      return loadText(b).then(function () {
+        if (hashText(b.text) !== dev.hash) { log('端末の本は、書棚の本と本文が違うので、位置は同期しませんでした。送り直すと揃います。'); return; }
+        var p = loadProgress()[b.id];
+        var bOff = p && p.hash === dev.hash ? (p.done ? Infinity : p.offset || 0) : 0;
+        var dOff = dev.done ? Infinity : dev.offset;
+        if (dOff > bOff) {
+          saveProgressOf(b.id, { hash: dev.hash, offset: dev.done ? 0 : dev.offset, pct: dev.done ? 1 : dev.offset / Math.max(1, b.text.length), done: !!dev.done });
+          renderShelf();
+          log('端末の方が先まで読んでいたので、書棚の位置を端末に合わせました。Dopayomi を開いている場合は、再読み込みすると反映されます。');
+        } else if (bOff > dOff) {
+          return (p.done ? command('DONE') : command('SEEK ' + p.offset)).then(function () {
+            dev.offset = p.done ? dev.offset : p.offset; dev.done = !!p.done;
+            log('書棚の方が先まで読んでいたので、端末の位置を書棚に合わせました。');
+          });
+        } else {
+          log('読んだ位置は揃っています。');
+        }
+      });
+    }).catch(function (e) { log('同期できませんでした: ' + (e.message || e)); });
+  }
+
+  function sendBook() {
+    if (!sel || !port) return;
+    var b = sel, bin;
+    $('send').disabled = true;
+    log('区切っています…');
+    loadText(b).then(segmentBook).then(function (chunks) {
+      bin = encodeBook(b, chunks);
+      log('送っています… 0%（' + bin.units + '区切り・' + bin.glyphs + '字種・' + Math.round(bin.bytes.length / 1024) + 'KB）');
+      return command('PUT ' + bin.bytes.length);
+    }).then(function (l) {
+      if (l !== 'READY') throw new Error('端末の返事: ' + l);
+      var at = 0, BLOCK = 4096;
+      function next() {
+        if (at >= bin.bytes.length) return readLine(10000);
+        var part = bin.bytes.subarray(at, Math.min(at + BLOCK, bin.bytes.length));
+        at += part.length;
+        return write(part).then(function () { return readLine(10000); }).then(function (a) {
+          if (a !== 'A') throw new Error('端末の返事: ' + a);
+          log('送っています… ' + Math.round(at * 100 / bin.bytes.length) + '%');
+          return next();
+        });
+      }
+      return next();
+    }).then(function (l) {
+      if (l !== 'OK') throw new Error('端末の返事: ' + l);
+      var p = loadProgress()[b.id];   // 書棚で読んだ位置から始める
+      if (p && p.hash === hashText(b.text)) return p.done ? command('DONE') : command('SEEK ' + (p.offset || 0));
+    }).then(function () {
+      log('送りました。端末の正面のボタンで読み始められます。');
+      return command('INFO').then(function (l) { dev = JSON.parse(l); setStatus('<b>つながりました</b>　「' + b.title + '」'); renderShelf(); });
+    }).catch(function (e) {
+      log('送れませんでした: ' + (e.message || e));
+    }).then(updateSend);
+  }
+
+  // ================= 画面 =================
+  function select(b) {
+    sel = b; renderShelf(); updateSend();
+    loadText(b).then(segmentBook).then(function (chunks) { if (sel === b) { previewChunks = chunks; refreshPreview(); } });
+  }
+  function updateSend() {
+    $('send').disabled = !(sel && port);
+    $('sendNote').textContent = !sel ? '書棚から本を選んでください' : !port ? '先に端末につないでください' : '';
+  }
+  function init() {
+    var sc = $('color');
+    COLORS.forEach(function (c) { var o = document.createElement('option'); o.value = c.id; o.textContent = c.name; sc.appendChild(o); });
+    view.color = COLORS.filter(function (c) { return c.id === st.skin; })[0] || COLORS[0];
+    sc.value = view.color.id;
+    view.font = st.sfont === 'mincho' || (st.sfont === 'auto' && st.skin === 'paper') ? 'mincho' : 'gothic';
+    $('font').value = view.font;
+    view.size = defaultSize(); $('size').value = view.size;
+    sc.addEventListener('change', function () { view.color = COLORS.filter(function (c) { return c.id === sc.value; })[0]; refreshPreview(); });
+    $('font').addEventListener('change', function () { view.font = $('font').value; refreshPreview(); });
+    $('size').addEventListener('input', function () { view.size = +$('size').value; refreshPreview(); });
+    $('connect').addEventListener('click', function () { if (port) disconnect(); else connect(); });
+    $('send').addEventListener('click', sendBook);
+    if ('serial' in navigator) navigator.serial.addEventListener('disconnect', function (e) { if (port && e.target === port) disconnected(); });
+    else log('このブラウザは USB での接続に対応していません。PC の Chrome か Edge で開いてください。');
+    refreshPreview(); updateSend();
+    loadShelf();
+  }
+  init();
+
+  // 検証用（Node やブラウザのコンソールから使う）
+  window.DopayomiDevice = { encodeBook: encodeBook, segmentBook: segmentBook, loadText: loadText, view: view, st: st, books: function () { return books; } };
+})();

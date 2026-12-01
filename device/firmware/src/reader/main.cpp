@@ -40,7 +40,7 @@ struct __attribute__((packed)) Header {
 };
 static_assert(sizeof(Header) == 256, "header size");
 struct __attribute__((packed)) GlyphIdx { uint16_t w, pad; uint32_t off; };
-struct __attribute__((packed)) UnitHead { uint8_t flags, pause; uint16_t n; uint32_t start; uint16_t count, pad; };
+struct __attribute__((packed)) UnitHead { uint8_t flags, pause; uint16_t n; uint32_t start; uint16_t count; uint8_t lead, trail; };
 
 static uint8_t* book = nullptr;
 static size_t bookSize = 0;
@@ -168,13 +168,22 @@ static void drawProgress() {
 static void drawUnit(uint32_t i) {
   const UnitHead* u = unitAt(i);
   const uint16_t* gs = unitGlyphs(u);
-  int total = 0;
-  for (int k = 0; k < u->count; ++k) total += glyph(gs[k]).w;
+  int total = 0, leadW = 0, coreW = 0;
+  for (int k = 0; k < u->count; ++k) {
+    int w = glyph(gs[k]).w;
+    total += w;
+    if (k < u->lead) leadW += w;
+    else if (k < u->count - u->trail) coreW += w;
+  }
   int avail = canvas.width() - MARGIN * 2;
-  // 収まらない区切りは横に縮める（Q8 の倍率）
-  int scale = total > avail ? (avail * 256) / total : 256;
-  int drawW = total * scale / 256;
-  int x0 = (canvas.width() - drawW) / 2;
+  // Dopayomi と同じく、本体（前後の記号を除いた部分）を中央に置き、記号ははみ出させる
+  int x0 = (canvas.width() - coreW) / 2 - leadW;
+  int scale = 256;
+  if (x0 < MARGIN || x0 + total > canvas.width() - MARGIN) {
+    // 収まらないときは全体を中央に置き、それでも収まらなければ横に縮める（Q8 の倍率）
+    scale = total > avail ? (avail * 256) / total : 256;
+    x0 = (canvas.width() - total * scale / 256) / 2;
+  }
   int y0 = (canvas.height() - hdr->glyph_h) / 2;
   canvas.fillScreen(palette[0]);
   int gx = 0;   // 縮める前の座標

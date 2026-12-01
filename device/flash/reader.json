@@ -1,0 +1,11 @@
+{
+  "name": "Dopayomi 端末版",
+  "version": "0.1.0",
+  "new_install_prompt_erase": false,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [{ "path": "reader.bin", "offset": 0 }]
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dopayomi 端末に送る</title>
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<style>
+  body { margin: 0; background: #14061f; color: #fbf6ff; font: 15px/1.7 system-ui, sans-serif; }
+  main { max-width: 44em; margin: 0 auto; padding: 1.6em 1.2em 3em; }
+  h1 { color: #ff2e88; font-size: 1.45em; margin: 0; }
+  h2 { font-size: 1.05em; margin: 1.6em 0 .5em; }
+  a { color: #22e6ff; }
+  .muted { color: #b9a6c9; font-size: .9em; }
+  .box { border: 2px solid #ff2e88; box-shadow: 5px 5px 0 #22e6ff; background: #000; padding: .9em 1.1em; margin: .8em 0 1.2em; }
+  button { font: inherit; background: #ff2e88; color: #14061f; border: 0; padding: .45em 1.1em; font-weight: 700; cursor: pointer; }
+  button:disabled { opacity: .4; cursor: default; }
+  button.sub { background: none; color: #22e6ff; border: 1px solid #22e6ff; font-weight: 500; }
+  select, input[type=range] { font: inherit; }
+  select { background: #2a1240; color: #fbf6ff; border: 1px solid #4a2766; padding: .2em .4em; }
+  #shelf { list-style: none; padding: 0; margin: 0; }
+  #shelf li { display: flex; gap: .8em; align-items: baseline; padding: .35em .2em; border-bottom: 1px dotted #4a2766; cursor: pointer; }
+  #shelf li.sel { background: #3a1557; }
+  #shelf .t { flex: 1; }
+  #shelf .s { color: #b9a6c9; font-size: .9em; white-space: nowrap; }
+  .row { display: flex; flex-wrap: wrap; gap: .6em 1.4em; align-items: center; margin: .4em 0; }
+  canvas { image-rendering: pixelated; border: 1px solid #4a2766; width: 480px; max-width: 100%; height: auto; }
+  #log { white-space: pre-wrap; font-size: .88em; color: #b9a6c9; min-height: 1.5em; }
+  #status b { color: #22e6ff; font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Dopayomi 端末に送る</h1>
+  <p class="muted">M5StickS3 用。PC の Chrome か Edge で開いてください。区切り方・速度・句読点の間は <a href="../">Dopayomi</a> の設定をそのまま使います。ファームの書き込みは<a href="flash/">こちら</a>。</p>
+
+  <div class="box">
+    <div class="row">
+      <button id="connect">端末につなぐ</button>
+      <span id="status">つながっていません</span>
+    </div>
+    <div id="log"></div>
+  </div>
+
+  <h2>書棚</h2>
+  <ul id="shelf"></ul>
+
+  <h2>表示</h2>
+  <div class="row">
+    <label>色 <select id="color"></select></label>
+    <label>書体 <select id="font"><option value="gothic">ゴシック</option><option value="mincho">明朝</option></select></label>
+    <label>文字の大きさ <input type="range" id="size" min="24" max="64" step="2"> <output id="sizeOut"></output></label>
+  </div>
+  <canvas id="preview" width="240" height="135"></canvas>
+  <p class="muted" id="previewNote"></p>
+
+  <div class="row">
+    <button id="send" disabled>この本を端末に送る</button>
+    <span class="muted" id="sendNote"></span>
+  </div>
+</main>
+<script src="../budoux-ja.js"></script>
+<script src="../seg.js"></script>
+<script src="send.js"></script>
+</body>
+</html>
