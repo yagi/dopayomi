@@ -12,6 +12,7 @@
 | `lens/lib/ort/*` | [onnxruntime-web](https://github.com/microsoft/onnxruntime) 1.31.1（WebAssembly 版） | MIT License（`licenses/onnxruntime-MIT.txt`） |
 | `lens/ndl-charset.json` | [NDLOCR-Lite](https://github.com/ndl-lab/ndlocr-lite)（国立国会図書館）の文字認識モデルの文字表 | CC BY 4.0（`licenses/ndlocr-lite-LICENCE.txt`） |
 | `lens/budoux-ja.js`、`lens/kuromoji.js`、`lens/dict/` | 上と同じもの（拡張は自分のフォルダの外を読めないため複製） | 上と同じ |
+| `device/flash/ewt/*` | [ESP Web Tools](https://github.com/esphome/esp-web-tools) 10.5.2 の配布物（`dist/web`）。中に esptool-js・@improv-wifi/serial-sdk・@material/web（いずれも Apache License 2.0）、lit（BSD 3-Clause）、tslib（0BSD）を含む | Apache License 2.0（`licenses/Apache-2.0.txt`）、lit は `licenses/lit-BSD-3-Clause.txt`、tslib は `licenses/tslib-0BSD.txt` |
 
 `kuromoji.js` は、辞書の読み込み部分（`build/kuromoji-loader/Loader.js`）を差し替えています。それ以外の改変はありません。
 
