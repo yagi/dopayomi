@@ -305,16 +305,22 @@
 
   function connect() {
     if (!('serial' in navigator)) { log('このブラウザは USB での接続に対応していません。PC の Chrome か Edge で開いてください。'); return; }
+    var picked = null;
     navigator.serial.requestPort({ filters: [{ usbVendorId: 0x303a }] }).then(function (p) {
-      port = p;
-      return port.open({ baudRate: 115200 });
+      picked = p;
+      return p.open({ baudRate: 115200 });
     }).then(function () {
+      port = picked;
       reader = port.readable.getReader();
       pump();
       $('connect').textContent = '切断';
       return new Promise(function (r) { setTimeout(r, 300); });
     }).then(sync).catch(function (e) {
       if (e && e.name === 'NotFoundError') return;   // 選ぶ画面を閉じた
+      if (e && e.name === 'InvalidStateError') {   // 別のタブ（書き込みページなど）が端末をつかんでいる
+        log('端末はほかのタブが使っています。ファームの書き込みページなど、端末につないだタブを閉じてから、このページを再読み込みしてください。');
+        return;
+      }
       log('つなげませんでした: ' + (e.message || e) + '\n端末の画面が消えている（眠っている）ときは、正面のボタンで起こしてから、もう一度押してください。');
     });
   }
