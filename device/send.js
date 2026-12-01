@@ -299,6 +299,7 @@
     });
   }
   function write(data) {
+    if (!port) return Promise.reject(new Error('端末との接続が切れました'));
     var w = port.writable.getWriter();
     return w.write(typeof data === 'string' ? new TextEncoder().encode(data) : data).then(function () { w.releaseLock(); });
   }
@@ -315,7 +316,8 @@
       reader = port.readable.getReader();
       pump();
       $('connect').textContent = '切断';
-      return new Promise(function (r) { setTimeout(r, 300); });
+      setStatus('つないでいます…');
+      return resetToApp();
     }).then(sync).catch(function (e) {
       if (e && e.name === 'NotFoundError') return;   // 選ぶ画面を閉じた
       if (e && e.name === 'InvalidStateError') {   // 別のタブ（書き込みページなど）が端末をつかんでいる
@@ -324,6 +326,16 @@
       }
       log('つなげませんでした: ' + (e.message || e) + '\n端末の画面が消えている（眠っている）ときは、正面のボタンで起こしてから、もう一度押してください。');
     });
+  }
+  // ESP32-S3 の USB は DTR/RTS の信号で再起動や書き込みモードに入る。ポートを開いた時点で書き込みモードに
+  // 落ちていることがあるので、esptool の hard reset と同じ手順（DTR を下げたまま RTS を上げ下げ）で普通に起動し直させる
+  function resetToApp() {
+    var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+    return port.setSignals({ dataTerminalReady: false, requestToSend: false })
+      .then(function () { return port.setSignals({ dataTerminalReady: false, requestToSend: true }); })
+      .then(function () { return wait(120); })
+      .then(function () { return port.setSignals({ dataTerminalReady: false, requestToSend: false }); })
+      .then(function () { return wait(1500); });   // 起動を待つ
   }
   function disconnect() {
     var p = port; port = null; dev = null;
@@ -341,7 +353,7 @@
   // 読んだ位置の同期: 先まで読んでいる方を採る
   function waitInfo(tries) {   // つないだ直後は端末が再起動していることがあるので、返事が来るまで何度か聞く
     return command('INFO', 1000).catch(function (e) {
-      if (tries <= 1) throw e;
+      if (tries <= 1 || !port) throw e;
       return new Promise(function (r) { setTimeout(r, 500); }).then(function () { return waitInfo(tries - 1); });
     });
   }
