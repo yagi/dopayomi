@@ -26,6 +26,7 @@
   <div class="box">
     <h2 style="margin-top:0">Dopayomi 端末版（試作）</h2>
     <p>本を流して読むためのファームです。本は<a href="../" style="color:#22e6ff">端末に送る</a>ページから送ります。</p>
+    <p class="muted">ビルド: <span data-manifest="reader.json">…</span></p>
     <esp-web-install-button manifest="reader.json">
       <span slot="unsupported">このブラウザは書き込みに対応していません。PC の Chrome か Edge で開いてください。</span>
       <span slot="not-allowed">このページは https で開く必要があります。</span>
@@ -35,6 +36,7 @@
   <div class="box">
     <h2 style="margin-top:0">診断用ファーム</h2>
     <p>ボタン・画面の向き・スリープからの復帰・寝ている間の電池の減りを確かめるためのものです。</p>
+    <p class="muted">ビルド: <span data-manifest="diag.json">…</span></p>
     <esp-web-install-button manifest="diag.json">
       <span slot="unsupported">このブラウザは書き込みに対応していません。PC の Chrome か Edge で開いてください。</span>
       <span slot="not-allowed">このページは https で開く必要があります。</span>
@@ -51,6 +53,13 @@
 
   <h2>出荷時のデモに戻したいとき</h2>
   <p>M5Stack 公式の M5Burner で StickS3 の出荷時ファームを書き込めば戻ります。</p>
+  <p class="muted">ビルドは「#通し番号 ビルドした日時（日本時間） 元のコミット」です。書き込んだファームのビルドは、端末の停止画面の右下に出ます。</p>
 </main>
+<script>
+  document.querySelectorAll('[data-manifest]').forEach(function (el) {
+    fetch(el.dataset.manifest, { cache: 'no-store' }).then(function (r) { return r.json(); })
+      .then(function (m) { el.textContent = m.version; }, function () { el.textContent = '（読めませんでした）'; });
+  });
+</script>
 </body>
 </html>

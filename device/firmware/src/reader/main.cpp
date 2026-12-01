@@ -15,6 +15,10 @@
 #include <driver/rtc_io.h>
 #include <driver/usb_serial_jtag.h>
 
+#ifndef DPY_BUILD
+#define DPY_BUILD ""
+#endif
+
 // ---------- 設定 ----------
 static constexpr gpio_num_t WAKE_PIN = GPIO_NUM_11;   // 正面のボタン
 static constexpr int SCREEN_ROT = 3;                  // 診断で決めた向き
@@ -209,6 +213,7 @@ static void drawUnit(uint32_t i) {
   shown = i;
 }
 
+static void drawBuild();
 static void drawLines(const char* a, const char* b = nullptr, const char* c = nullptr) {
   canvas.fillScreen(palette[0]);
   canvas.setTextColor(palette[3], palette[0]);
@@ -219,9 +224,16 @@ static void drawLines(const char* a, const char* b = nullptr, const char* c = nu
   int n = c ? 3 : b ? 2 : 1;
   for (int i = 0; i < n; ++i) canvas.drawString(ls[i], cx, cy + (i * 2 - (n - 1)) * 12);
   drawProgress();
+  drawBuild();
   canvas.pushSprite(0, 0);
 }
 
+static void drawBuild() {   // 停止画面の右下に、焼いたファームのビルドを小さく出す
+  canvas.setFont(&fonts::Font0);
+  canvas.setTextDatum(bottom_right);
+  canvas.setTextColor(palette[1], palette[0]);
+  canvas.drawString(DPY_BUILD, canvas.width() - 2, canvas.height() - 4);
+}
 static void drawIdle() {
   if (!hdr) { drawLines("本が入っていません", "Dopayomi の「端末に送る」から"); return; }
   char l2[48], l3[32];
@@ -330,13 +342,13 @@ static bool readLine(String& out) {   // 1行そろったら true（待たない
 }
 
 static void cmdInfo() {
-  if (!hdr) { reply("{\"id\":\"\"}"); return; }
+  if (!hdr) { reply("{\"id\":\"\",\"fw\":\"" DPY_BUILD "\"}"); return; }
   uint32_t at = mode == Mode::Playing ? offsetOf(shown) : offsetOf(pos);
   String id = hdr->id, hash = hdr->hash;
   id.replace("\\", "\\\\"); id.replace("\"", "\\\"");
   char buf[200];
-  snprintf(buf, sizeof(buf), "{\"id\":\"%s\",\"hash\":\"%s\",\"offset\":%u,\"done\":%d,\"units\":%u,\"cpm\":%d}",
-           id.c_str(), hash.c_str(), (unsigned)at, done ? 1 : 0, (unsigned)hdr->unit_count, cpm);
+  snprintf(buf, sizeof(buf), "{\"id\":\"%s\",\"hash\":\"%s\",\"offset\":%u,\"done\":%d,\"units\":%u,\"cpm\":%d,\"fw\":\"%s\"}",
+           id.c_str(), hash.c_str(), (unsigned)at, done ? 1 : 0, (unsigned)hdr->unit_count, cpm, DPY_BUILD);
   reply(buf);
 }
 

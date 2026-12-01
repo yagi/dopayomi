@@ -360,6 +360,7 @@
   function sync() {
     return waitInfo(8).then(function (l) {
       dev = JSON.parse(l);
+      $('fw').textContent = dev.fw ? '端末のファーム: ' + dev.fw : '';
       if (!dev.id) { setStatus('<b>つながりました</b>（本は入っていません）'); log(''); updateSend(); renderShelf(); return; }
       var b = books.filter(function (x) { return x.id === dev.id; })[0];
       var name = b ? '「' + b.title + '」' : '（この書棚にない本）';

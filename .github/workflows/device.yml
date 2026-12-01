@@ -33,6 +33,9 @@ jobs:
       - name: Install PlatformIO and esptool
         run: pip install platformio 'esptool<5'
 
+      - name: Version
+        run: echo "DPY_BUILD=#${{ github.run_number }} $(TZ=Asia/Tokyo date '+%Y-%m-%d %H:%M') ${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
       - name: Build
         working-directory: device/firmware
         run: pio run -e diag -e reader
@@ -48,14 +51,24 @@ jobs:
               0x0 $B/bootloader.bin 0x8000 $B/partitions.bin 0xe000 "$APP0" 0x10000 $B/firmware.bin
           done
           ls -l ../flash/*.bin
+          for e in diag reader; do
+            python - "$e" <<'PY'
+          import json, os, sys
+          p = f"../flash/{sys.argv[1]}.json"
+          m = json.load(open(p, encoding="utf-8"))
+          m["version"] = os.environ["DPY_BUILD"]
+          json.dump(m, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          open(p, "a").write("\n")
+          PY
+          done
 
       - name: Commit the image
         if: github.ref == 'refs/heads/main'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add device/flash/diag.bin device/flash/reader.bin
+          git add device/flash/diag.bin device/flash/reader.bin device/flash/diag.json device/flash/reader.json
           if git diff --cached --quiet; then echo "変更なし"; exit 0; fi
-          git commit -m "端末版ファームを更新 ${GITHUB_SHA::7}"
+          git commit -m "端末版ファームを更新 ${DPY_BUILD}"
           git pull --rebase
           git push
