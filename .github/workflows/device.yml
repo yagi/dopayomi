@@ -3,7 +3,6 @@ name: device firmware
 
 on:
   push:
-    branches: [main]
     paths:
       - 'device/firmware/**'
       - '.github/workflows/device.yml'
@@ -36,24 +35,27 @@ jobs:
 
       - name: Build
         working-directory: device/firmware
-        run: pio run -e diag
+        run: pio run -e diag -e reader
 
       - name: Merge into one image
         working-directory: device/firmware
         run: |
-          B=.pio/build/diag
           APP0=$(find ~/.platformio/packages/framework-arduinoespressif32 -name boot_app0.bin | head -1)
-          python -m esptool --chip esp32s3 merge_bin -o ../flash/diag.bin \
-            --flash_mode dio --flash_size 8MB \
-            0x0 $B/bootloader.bin 0x8000 $B/partitions.bin 0xe000 "$APP0" 0x10000 $B/firmware.bin
-          ls -l ../flash/diag.bin
+          for e in diag reader; do
+            B=.pio/build/$e
+            python -m esptool --chip esp32s3 merge_bin -o ../flash/$e.bin \
+              --flash_mode dio --flash_size 8MB \
+              0x0 $B/bootloader.bin 0x8000 $B/partitions.bin 0xe000 "$APP0" 0x10000 $B/firmware.bin
+          done
+          ls -l ../flash/*.bin
 
       - name: Commit the image
+        if: github.ref == 'refs/heads/main'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add device/flash/diag.bin
+          git add device/flash/diag.bin device/flash/reader.bin
           if git diff --cached --quiet; then echo "変更なし"; exit 0; fi
-          git commit -m "端末版ファーム（診断用）を更新 ${GITHUB_SHA::7}"
+          git commit -m "端末版ファームを更新 ${GITHUB_SHA::7}"
           git pull --rebase
           git push
