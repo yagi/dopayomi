@@ -1,0 +1,59 @@
+# 端末版ファームをビルドし、ブラウザから書き込めるよう device/flash/ に置く
+name: device firmware
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'device/firmware/**'
+      - '.github/workflows/device.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: device-firmware
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ hashFiles('device/firmware/platformio.ini') }}
+
+      - name: Install PlatformIO and esptool
+        run: pip install platformio 'esptool<5'
+
+      - name: Build
+        working-directory: device/firmware
+        run: pio run -e diag
+
+      - name: Merge into one image
+        working-directory: device/firmware
+        run: |
+          B=.pio/build/diag
+          APP0=$(find ~/.platformio/packages/framework-arduinoespressif32 -name boot_app0.bin | head -1)
+          python -m esptool --chip esp32s3 merge_bin -o ../flash/diag.bin \
+            --flash_mode dio --flash_size 8MB \
+            0x0 $B/bootloader.bin 0x8000 $B/partitions.bin 0xe000 "$APP0" 0x10000 $B/firmware.bin
+          ls -l ../flash/diag.bin
+
+      - name: Commit the image
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add device/flash/diag.bin
+          if git diff --cached --quiet; then echo "変更なし"; exit 0; fi
+          git commit -m "端末版ファーム（診断用）を更新 ${GITHUB_SHA::7}"
+          git pull --rebase
+          git push

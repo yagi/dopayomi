@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dopayomi 端末版 書き込み</title>
+<link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<style>
+  body { margin: 0; background: #14061f; color: #fbf6ff; font: 16px/1.7 system-ui, sans-serif; }
+  main { max-width: 36em; margin: 0 auto; padding: 2em 1.2em; }
+  h1 { color: #ff2e88; font-size: 1.5em; margin: 0 0 .2em; }
+  h2 { font-size: 1.1em; margin: 1.6em 0 .4em; }
+  .box { border: 2px solid #ff2e88; box-shadow: 6px 6px 0 #22e6ff; background: #000; padding: 1em 1.2em; margin: 1em 0; }
+  ol, ul { padding-left: 1.4em; }
+  code { background: #2a1240; padding: 0 .3em; }
+  .muted { color: #b9a6c9; font-size: .9em; }
+  esp-web-install-button button[slot] { font: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Dopayomi 端末版 書き込み</h1>
+  <p class="muted">M5StickS3 用。PC の Chrome か Edge で開いてください（iPhone・Safari は非対応）。</p>
+
+  <div class="box">
+    <h2 style="margin-top:0">診断用ファーム</h2>
+    <p>ボタン・画面の向き・スリープからの復帰・寝ている間の電池の減りを確かめるためのものです。</p>
+    <esp-web-install-button manifest="diag.json">
+      <span slot="unsupported">このブラウザは書き込みに対応していません。PC の Chrome か Edge で開いてください。</span>
+      <span slot="not-allowed">このページは https で開く必要があります。</span>
+    </esp-web-install-button>
+  </div>
+
+  <h2>手順</h2>
+  <ol>
+    <li>StickS3 を USB-C でつなぐ（充電専用ではない、データを通すケーブルで）</li>
+    <li>上の「CONNECT」を押し、出てきた一覧から StickS3 のポートを選ぶ</li>
+    <li>「INSTALL」を押して待つ（1〜2分）</li>
+  </ol>
+  <p>一覧に出てこない、または途中で止まる場合は、USB でつないだまま左側面の電源ボタンを長押しして書き込みモードに入れてから、もう一度試してください（本体内の緑の LED が点滅します）。</p>
+
+  <h2>出荷時のデモに戻したいとき</h2>
+  <p>M5Stack 公式の M5Burner で StickS3 の出荷時ファームを書き込めば戻ります。</p>
+</main>
+</body>
+</html>
