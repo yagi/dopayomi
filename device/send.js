@@ -327,15 +327,11 @@
       log('つなげませんでした: ' + (e.message || e) + '\n端末の画面が消えている（眠っている）ときは、正面のボタンで起こしてから、もう一度押してください。');
     });
   }
-  // ESP32-S3 の USB は DTR/RTS の信号で再起動や書き込みモードに入る。ポートを開いた時点で書き込みモードに
-  // 落ちていることがあるので、esptool の hard reset と同じ手順（DTR を下げたまま RTS を上げ下げ）で普通に起動し直させる
+  // 端末（TinyUSB の CDC）は DTR が立つと「つながった」とみなして返事をする。
+  // RTS は立てない（RTS→両方→DTR→なし の順に変えると書き込みモードに入る作りなので、それを避ける）
   function resetToApp() {
-    var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
-    return port.setSignals({ dataTerminalReady: false, requestToSend: false })
-      .then(function () { return port.setSignals({ dataTerminalReady: false, requestToSend: true }); })
-      .then(function () { return wait(120); })
-      .then(function () { return port.setSignals({ dataTerminalReady: false, requestToSend: false }); })
-      .then(function () { return wait(1500); });   // 起動を待つ
+    return port.setSignals({ dataTerminalReady: true, requestToSend: false })
+      .then(function () { return new Promise(function (r) { setTimeout(r, 300); }); });
   }
   function disconnect() {
     var p = port; port = null; dev = null;

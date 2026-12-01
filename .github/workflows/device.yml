@@ -62,6 +62,13 @@ jobs:
           PY
           done
 
+      - name: Keep ELF files (for decoding crash backtraces)
+        uses: actions/upload-artifact@v4
+        with:
+          name: elf-${{ github.run_number }}
+          path: device/firmware/.pio/build/*/firmware.elf
+          retention-days: 30
+
       - name: Commit the image
         if: github.ref == 'refs/heads/main'
         run: |

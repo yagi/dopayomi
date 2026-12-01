@@ -13,7 +13,6 @@
 #include <Preferences.h>
 #include <esp_sleep.h>
 #include <driver/rtc_io.h>
-#include <driver/usb_serial_jtag.h>
 
 #ifndef DPY_BUILD
 #define DPY_BUILD ""
@@ -244,7 +243,7 @@ static void drawIdle() {
 }
 
 // ---------- 眠る ----------
-static bool usbPlugged() { return usb_serial_jtag_is_connected(); }
+static bool usbPlugged() { return (bool)Serial; }   // ブラウザがポートを開いている（DTR が立っている）
 
 static void goToSleep() {
   savePos();
@@ -319,22 +318,20 @@ static void cycleSpeed() {
 }
 
 // ---------- USB での通信 ----------
-// Arduino の Serial（HWCDC）は「ホストがつながっているか」の推定が外れると返事を捨てることがあったので、
-// ESP-IDF の USB Serial/JTAG ドライバを直接使う
+// USB は TinyUSB の CDC（Arduino の Serial）。ブラウザは DTR を立ててからやり取りする
 static void usbBegin() {
-  usb_serial_jtag_driver_config_t c = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
-  c.rx_buffer_size = 8192;
-  c.tx_buffer_size = 1024;
-  usb_serial_jtag_driver_install(&c);
+  Serial.setRxBufferSize(8192);
+  Serial.begin();
 }
 static void reply(const char* s) {
-  usb_serial_jtag_write_bytes(s, strlen(s), pdMS_TO_TICKS(200));
-  usb_serial_jtag_write_bytes("\n", 1, pdMS_TO_TICKS(200));
+  Serial.println(s);
+  Serial.flush();
 }
 static String rxLine;
 static bool readLine(String& out) {   // 1行そろったら true（待たない）
-  uint8_t c;
-  while (usb_serial_jtag_read_bytes(&c, 1, 0) == 1) {
+  while (Serial.available() > 0) {
+    int c = Serial.read();
+    if (c < 0) break;
     if (c == '\n') { out = rxLine; rxLine = ""; out.trim(); return true; }
     if (rxLine.length() < 200) rxLine += (char)c;
   }
@@ -365,7 +362,8 @@ static bool receiveBook(size_t size) {
     size_t have = 0;
     uint32_t last = millis();
     while (have < want) {
-      int n = usb_serial_jtag_read_bytes(buf + have, want - have, pdMS_TO_TICKS(50));
+      int avail = Serial.available();
+      int n = avail > 0 ? Serial.read(buf + have, min((size_t)avail, want - have)) : 0;
       if (n > 0) { have += n; last = millis(); }
       else if (millis() - last > 5000) { ok = false; break; }
       else delay(1);
