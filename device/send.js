@@ -284,6 +284,7 @@
       var i;
       while ((i = rxBuf.indexOf('\n')) >= 0) {
         var line = rxBuf.slice(0, i).replace(/\r$/, ''); rxBuf = rxBuf.slice(i + 1);
+        if (!/^(\{|READY$|A$|OK$|ERR)/.test(line)) { if (line) console.log('端末:', line); continue; }   // 起動時のログなどは捨てる
         if (waiters.length) waiters.shift()(line); else lines.push(line);
       }
       pump();
@@ -338,8 +339,14 @@
   }
 
   // 読んだ位置の同期: 先まで読んでいる方を採る
+  function waitInfo(tries) {   // つないだ直後は端末が再起動していることがあるので、返事が来るまで何度か聞く
+    return command('INFO', 1000).catch(function (e) {
+      if (tries <= 1) throw e;
+      return new Promise(function (r) { setTimeout(r, 500); }).then(function () { return waitInfo(tries - 1); });
+    });
+  }
   function sync() {
-    return command('INFO').then(function (l) {
+    return waitInfo(8).then(function (l) {
       dev = JSON.parse(l);
       if (!dev.id) { setStatus('<b>つながりました</b>（本は入っていません）'); log(''); updateSend(); renderShelf(); return; }
       var b = books.filter(function (x) { return x.id === dev.id; })[0];
