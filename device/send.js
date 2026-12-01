@@ -145,7 +145,11 @@
   var RE_LEAD = /^[「『（(\[【〈《“‘、。，．！？!?…‥,.;；:：・\s]+/;   // 本体の show() と同じ
   var RE_TRAIL = /[」』）)\]】〉》”’、。，．！？!?…‥,.;；:：・\s]+$/;
   var view = { color: null, font: 'gothic', size: 40 };
-  function defaultSize() { return Math.max(24, Math.min(64, Math.floor(232 / (st.maxLen * 1.15) / 2) * 2)); }
+  var SIZE_KEY = 'dopayomi-device-size';   // このページで選んだ文字の大きさを覚えておく
+  function defaultSize() {
+    var v = +localStorage.getItem(SIZE_KEY);
+    return v >= 24 && v <= 64 ? v : 36;
+  }
 
   function glyphMaker() {
     var H = Math.round(view.size * 1.25), cache = {}, list = [];
@@ -389,7 +393,16 @@
     var b = sel, bin;
     $('send').disabled = true;
     log('区切っています…');
-    loadText(b).then(segmentBook).then(function (chunks) {
+    loadText(b).then(function () {
+      // 端末に同じ本が入っていて、そちらの方が先まで読んでいたら、送る前に書棚の位置へ取り込む（送り直しで位置を失わないように）
+      return command('INFO').then(function (l) {
+        var d = JSON.parse(l), p = loadProgress()[b.id];
+        if (d.id !== b.id || d.hash !== hashText(b.text)) return;
+        var bOff = p && p.hash === d.hash ? (p.done ? Infinity : p.offset || 0) : 0;
+        var dOff = d.done ? Infinity : d.offset;
+        if (dOff > bOff) saveProgressOf(b.id, { hash: d.hash, offset: d.done ? 0 : d.offset, pct: d.done ? 1 : d.offset / Math.max(1, b.text.length), done: !!d.done });
+      });
+    }).then(function () { return segmentBook(b); }).then(function (chunks) {
       bin = encodeBook(b, chunks);
       log('送っています… 0%（' + bin.units + '区切り・' + bin.glyphs + '字種・' + Math.round(bin.bytes.length / 1024) + 'KB）');
       return command('PUT ' + bin.bytes.length);
@@ -438,7 +451,10 @@
     view.size = defaultSize(); $('size').value = view.size;
     sc.addEventListener('change', function () { view.color = COLORS.filter(function (c) { return c.id === sc.value; })[0]; refreshPreview(); });
     $('font').addEventListener('change', function () { view.font = $('font').value; refreshPreview(); });
-    $('size').addEventListener('input', function () { view.size = +$('size').value; refreshPreview(); });
+    $('size').addEventListener('input', function () {
+      view.size = +$('size').value; refreshPreview();
+      try { localStorage.setItem(SIZE_KEY, view.size); } catch (e) {}
+    });
     $('connect').addEventListener('click', function () { if (port) disconnect(); else connect(); });
     $('send').addEventListener('click', sendBook);
     if ('serial' in navigator) navigator.serial.addEventListener('disconnect', function (e) { if (port && e.target === port) disconnected(); });
