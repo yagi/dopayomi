@@ -1,11 +1,13 @@
 // Dopayomi 端末版（M5StickS3）
 //
-// 操作
-//   正面のボタン(A, G11): 停止画面で押すと再生 / 再生中に押すと一時停止（停止画面に戻る）
-//                         眠っている間に押すと起きて、文の頭から続きを再生
-//   右側面のボタン(B, G12): 停止画面で押すと速度を切り替え（毎分900〜1800字、150字刻み）
-//   停止画面のまま30秒たつと、位置を保存して眠る
-//   USB: ブラウザ（device/index.html）から本の転送と位置の同期。つながっている間は眠らない
+// モードとボタン（正面 = A / G11、右側面 = B / G12）
+//               正面 短押し        正面 長押し   側面 短押し      側面 長押し
+//   スリープ    起きて再生          —             —                —
+//   メニュー    再生                スリープ      速度を変える     明るさを変える
+//   再生中      メニューへ          —             一時停止         逆向きに再生（離すと一時停止）
+//   一時停止中  再生（その区切りから）—           1区切り戻る      逆向きに再生
+//   メニューと一時停止中は、10秒そのままなら位置を保存してスリープ（USB でつないでいても同じ）
+//   電源オフ・起動は左側面の電源ボタン（本体の電源管理チップが扱う）。起動するとメニューから
 //
 // データの形と通信は device/FORMAT.md を参照。
 
@@ -22,8 +24,13 @@
 // ---------- 設定 ----------
 static constexpr gpio_num_t WAKE_PIN = GPIO_NUM_11;   // 正面のボタン
 static constexpr int SCREEN_ROT = 3;                  // 診断で決めた向き
-static constexpr uint32_t IDLE_SLEEP_MS = 30 * 1000;  // 停止画面で放置したら眠る
+static constexpr uint32_t IDLE_SLEEP_MS = 10 * 1000;  // メニュー・一時停止中に放置したら眠る
+static constexpr uint32_t HOLD_MS = 450;              // 長押しとみなす時間
 static constexpr int SPEED_MIN = 900, SPEED_MAX = 1800, SPEED_STEP = 150;
+static const uint8_t BRIGHT[] = {16, 40, 90, 160};    // 明るさ4段階（暗い・やや暗い・標準・明るい）
+static constexpr int BRIGHT_N = sizeof(BRIGHT) / sizeof(BRIGHT[0]);
+static constexpr int BRIGHT_DEFAULT = 1;
+static const char* BRIGHT_NAME[] = {"暗い", "やや暗い", "標準", "明るい"};
 static const float RAMP[] = {1.6f, 1.4f, 1.2f, 1.1f};  // 再開直後の助走（表示時間の倍率）
 static constexpr int RAMP_N = sizeof(RAMP) / sizeof(RAMP[0]);
 static constexpr int MARGIN = 4;                      // 左右の余白(px)
@@ -55,16 +62,16 @@ static M5Canvas canvas(&M5.Display);
 static Preferences prefs;
 static uint16_t palette[4];
 
-static uint32_t pos = 0;     // 次に表示する区切りの番号
+static uint32_t cur = 0;     // 今の区切り（表示している、または次に表示する）
 static bool done = false;    // 読了
 static int cpm = 1350;
+static int bright = BRIGHT_DEFAULT;
 
-enum class Mode { Idle, Playing };
-static Mode mode = Mode::Idle;
+enum class Mode { Menu, Playing, Paused, Reverse };
+static Mode mode = Mode::Menu;
 static uint32_t idleSince = 0;
 static uint32_t nextAt = 0;
 static int rampLeft = 0;
-static uint32_t shown = 0;   // 画面に出ている区切り
 
 // ---------- 本の読み込み ----------
 static void freeBook() {
@@ -129,12 +136,12 @@ static uint32_t offsetOf(uint32_t i) {
   return unitAt(i)->start;
 }
 
-// ---------- 位置と速度の保存 ----------
+// ---------- 位置・速度・明るさの保存 ----------
 static void savePos() {
   if (!hdr) return;
   prefs.putString("hash", hdr->hash);
   prefs.putString("id", hdr->id);
-  prefs.putUInt("off", offsetOf(pos));
+  prefs.putUInt("off", offsetOf(cur));
   prefs.putBool("done", done);
 }
 static int clampSpeed(int v) {
@@ -142,11 +149,11 @@ static int clampSpeed(int v) {
   return s < SPEED_MIN ? SPEED_MIN : s > SPEED_MAX ? SPEED_MAX : s;
 }
 static void loadPos() {
-  pos = 0; done = false;
+  cur = 0; done = false;
   if (!hdr) return;
   cpm = prefs.isKey("cpm") ? prefs.getInt("cpm", 1350) : clampSpeed(hdr->cpm);
   if (prefs.getString("hash", "") == String(hdr->hash)) {
-    pos = indexAt(prefs.getUInt("off", 0));
+    cur = indexAt(prefs.getUInt("off", 0));
     done = prefs.getBool("done", false);
   }
 }
@@ -163,14 +170,7 @@ static void setupPalette() {
 }
 
 // ---------- 描画 ----------
-static void drawProgress() {
-  if (!hdr || hdr->unit_count == 0) return;
-  int w = canvas.width(), h = canvas.height();
-  int bw = (int)((uint64_t)w * (pos + 1) / hdr->unit_count);
-  canvas.fillRect(0, h - 2, bw, 2, palette[1]);
-}
-
-static void drawUnit(uint32_t i) {
+static void drawUnit(uint32_t i) {   // 本文の画面（本文だけを出す）
   const UnitHead* u = unitAt(i);
   const uint16_t* gs = unitGlyphs(u);
   int total = 0, leadW = 0, coreW = 0;
@@ -208,49 +208,44 @@ static void drawUnit(uint32_t i) {
     }
     gx += g.w;
   }
-  drawProgress();
   canvas.pushSprite(0, 0);
-  shown = i;
 }
 
-static void drawBuild();
+static void drawBuild() {   // メニューの右下に、焼いたファームのビルドを小さく出す
+  canvas.setFont(&fonts::Font0);
+  canvas.setTextDatum(bottom_right);
+  canvas.setTextColor(palette[1], palette[0]);
+  canvas.drawString(DPY_BUILD, canvas.width() - 2, canvas.height() - 2);
+}
 static void drawLines(const char* a, const char* b = nullptr, const char* c = nullptr) {
   canvas.fillScreen(palette[0]);
   canvas.setTextColor(palette[3], palette[0]);
   canvas.setTextDatum(middle_center);
   canvas.setFont(&fonts::efontJA_16);
-  int cx = canvas.width() / 2, cy = canvas.height() / 2;
+  int cx = canvas.width() / 2, cy = canvas.height() / 2 - 4;
   const char* ls[3] = {a, b, c};
   int n = c ? 3 : b ? 2 : 1;
-  for (int i = 0; i < n; ++i) canvas.drawString(ls[i], cx, cy + (i * 2 - (n - 1)) * 12);
-  drawProgress();
+  for (int i = 0; i < n; ++i) canvas.drawString(ls[i], cx, cy + (i * 2 - (n - 1)) * 13);
   drawBuild();
   canvas.pushSprite(0, 0);
 }
-
-static void drawBuild() {   // 停止画面の右下に、焼いたファームのビルドを小さく出す
-  canvas.setFont(&fonts::Font0);
-  canvas.setTextDatum(bottom_right);
-  canvas.setTextColor(palette[1], palette[0]);
-  canvas.drawString(DPY_BUILD, canvas.width() - 2, canvas.height() - 4);
-}
-static void drawIdle() {
+static void drawMenu() {
   if (!hdr) { drawLines("本が入っていません", "Dopayomi の「端末に送る」から"); return; }
-  char l2[48], l3[32];
-  int pct = hdr->unit_count > 1 ? (int)(100ULL * pos / (hdr->unit_count - 1)) : 0;
-  snprintf(l2, sizeof(l2), done ? "読了" : "%d%%", pct);
-  snprintf(l3, sizeof(l3), "毎分%d字", cpm);
+  char l2[48], l3[48];
+  int pct = hdr->unit_count > 1 ? (int)(100ULL * cur / (hdr->unit_count - 1)) : 0;
+  if (done) snprintf(l2, sizeof(l2), "読了　毎分%d字", cpm);
+  else snprintf(l2, sizeof(l2), "%d%%　毎分%d字", pct, cpm);
+  snprintf(l3, sizeof(l3), "明るさ %s　電池 %d%%", BRIGHT_NAME[bright], (int)M5.Power.getBatteryLevel());
   drawLines(hdr->title, l2, l3);
 }
 
 // ---------- 眠る ----------
-static bool usbPlugged() { return (bool)Serial; }   // ブラウザがポートを開いている（DTR が立っている）
-
 static void goToSleep() {
   savePos();
   M5.Display.setBrightness(0);
   M5.Display.sleep();
   M5.Display.waitDisplay();
+  M5.Power.M5pm1.setLedEnLevel(false);   // 緑のランプを消す（効くかは実機で確認）
   while (M5.BtnA.isPressed()) { M5.update(); delay(10); }   // 押しっぱなしで即起床しないように
   delay(30);
   rtc_gpio_init(WAKE_PIN);
@@ -262,25 +257,7 @@ static void goToSleep() {
 }
 
 // ---------- 再生 ----------
-static void startPlaying() {
-  if (!hdr || hdr->unit_count == 0) return;
-  if (done || pos >= hdr->unit_count) { pos = 0; done = false; }
-  pos = sentenceStartOf(pos);
-  rampLeft = RAMP_N;
-  shown = pos;
-  mode = Mode::Playing;
-  nextAt = millis();
-}
-
-static void stopPlaying() {
-  if (mode != Mode::Playing) return;
-  mode = Mode::Idle;
-  pos = shown;   // 今見えている区切りを位置にする
-  savePos();
-  idleSince = millis();
-}
-
-static uint32_t durationMs(const UnitHead* u) {
+static uint32_t durationMs(const UnitHead* u) {   // Dopayomi の duration() と同じ式
   float per = 60000.0f / cpm;
   float ms = max(250.0f * 900.0f / cpm, u->n * per * 0.85f);
   static const float P[] = {0.0f, 1.25f, 2.5f, 4.0f};
@@ -288,30 +265,49 @@ static uint32_t durationMs(const UnitHead* u) {
   return (uint32_t)(ms + extra * hdr->pause100 / 100.0f);
 }
 
+static void toMenu() {
+  mode = Mode::Menu;
+  savePos();
+  drawMenu();
+  idleSince = millis();
+}
+static void toPaused() {
+  mode = Mode::Paused;
+  savePos();
+  idleSince = millis();
+}
+static void startPlaying() {   // 今の区切りから（助走つき）
+  if (!hdr || hdr->unit_count == 0) return;
+  if (done || cur >= hdr->unit_count) { cur = 0; done = false; }
+  mode = Mode::Playing;
+  rampLeft = RAMP_N;
+  drawUnit(cur);
+  nextAt = millis() + (uint32_t)(durationMs(unitAt(cur)) * RAMP[0]);
+  rampLeft--;
+}
 static void stepPlaying() {
   if ((int32_t)(millis() - nextAt) < 0) return;
-  if (pos >= hdr->unit_count) {   // 読み終わり
-    mode = Mode::Idle;
+  if (cur + 1 >= hdr->unit_count) {   // 読み終わり → メニュー（「読了」と出る）
     done = true;
-    pos = hdr->unit_count - 1;
-    savePos();
-    drawLines("おわり", hdr->title);
-    idleSince = millis();
+    toMenu();
     return;
   }
-  const UnitHead* u = unitAt(pos);
-  drawUnit(pos);
-  float ms = durationMs(u);
+  ++cur;
+  drawUnit(cur);
+  float ms = durationMs(unitAt(cur));
   if (rampLeft > 0) { ms *= RAMP[RAMP_N - rampLeft]; --rampLeft; }
   nextAt = millis() + (uint32_t)ms;
-  ++pos;
 }
-
-static void cycleSpeed() {   // 停止画面で使う。新しい速さは停止画面の3行目に出る
-  cpm += SPEED_STEP;
-  if (cpm > SPEED_MAX) cpm = SPEED_MIN;
-  prefs.putInt("cpm", cpm);
-  drawIdle();
+static void startReverse() {   // 逆向きに再生（側面の長押し中）
+  mode = Mode::Reverse;
+  done = false;
+  nextAt = millis() + durationMs(unitAt(cur));
+}
+static void stepReverse() {
+  if ((int32_t)(millis() - nextAt) < 0 || cur == 0) return;
+  --cur;
+  drawUnit(cur);
+  nextAt = millis() + durationMs(unitAt(cur));
 }
 
 // ---------- USB での通信 ----------
@@ -337,7 +333,7 @@ static bool readLine(String& out) {   // 1行そろったら true（待たない
 
 static void cmdInfo() {
   if (!hdr) { reply("{\"id\":\"\",\"fw\":\"" DPY_BUILD "\"}"); return; }
-  uint32_t at = mode == Mode::Playing ? offsetOf(shown) : offsetOf(pos);
+  uint32_t at = offsetOf(cur);
   String id = hdr->id, hash = hdr->hash;
   id.replace("\\", "\\\\"); id.replace("\"", "\\\"");
   char buf[200];
@@ -378,12 +374,14 @@ static bool receiveBook(size_t size) {
 static void pollSerial() {
   String line;
   if (!readLine(line)) return;
+  idleSince = millis();   // 通信している間は眠らない
   if (line == "INFO") {
     cmdInfo();
   } else if (line.startsWith("PUT ")) {
     size_t size = line.substring(4).toInt();
     if (size < sizeof(Header) || size > LittleFS.totalBytes() - 8192) { reply("ERR size"); return; }
-    stopPlaying();
+    if (mode != Mode::Menu) savePos();
+    mode = Mode::Menu;
     drawLines("受信中…");
     reply("READY");
     bool ok = receiveBook(size) && loadBook();
@@ -401,23 +399,18 @@ static void pollSerial() {
       loadPos();
       setupPalette();
     }
-    drawIdle();
-    idleSince = millis();
+    toMenu();
   } else if (line.startsWith("SEEK ")) {
     if (!hdr) { reply("ERR nobook"); return; }
-    stopPlaying();
-    pos = indexAt((uint32_t)line.substring(5).toInt());
+    cur = indexAt((uint32_t)line.substring(5).toInt());
     done = false;
-    savePos();
     reply("OK");
-    drawIdle();
+    toMenu();
   } else if (line == "DONE") {
     if (!hdr) { reply("ERR nobook"); return; }
-    stopPlaying();
     done = true;
-    savePos();
     reply("OK");
-    drawIdle();
+    toMenu();
   } else if (line.length()) {
     reply("ERR unknown");
   }
@@ -428,13 +421,17 @@ void setup() {
   auto cfg = M5.config();
   M5.begin(cfg);
   usbBegin();
+  M5.BtnA.setHoldThresh(HOLD_MS);
+  M5.BtnB.setHoldThresh(HOLD_MS);
   M5.Display.setRotation(SCREEN_ROT);
-  M5.Display.setBrightness(110);
-  canvas.setColorDepth(16);
-  canvas.createSprite(M5.Display.width(), M5.Display.height());
 
   LittleFS.begin(true);
   prefs.begin("dopayomi", false);
+  bright = prefs.getInt("bright", BRIGHT_DEFAULT);
+  if (bright < 0 || bright >= BRIGHT_N) bright = BRIGHT_DEFAULT;
+  M5.Display.setBrightness(BRIGHT[bright]);
+  canvas.setColorDepth(16);
+  canvas.createSprite(M5.Display.width(), M5.Display.height());
   loadBook();
   loadPos();
   setupPalette();
@@ -442,29 +439,57 @@ void setup() {
   reply("DPY hello");   // 起動した印（送り手は読み捨てる）
   if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0 && hdr) {
     while (M5.BtnA.isPressed()) { M5.update(); delay(10); }
+    M5.update();   // 起こした押下を、メニューへの短押しとして拾わない
     startPlaying();
   } else {
-    drawIdle();
-    idleSince = millis();
+    toMenu();
   }
 }
 
 void loop() {
   M5.update();
   pollSerial();
+  bool any = M5.BtnA.wasPressed() || M5.BtnB.wasPressed();
+  if (any) idleSince = millis();
 
-  if (mode == Mode::Playing) {
-    if (M5.BtnA.wasPressed()) {   // 一時停止して停止画面へ（30秒そのままなら眠る）
-      stopPlaying();
-      drawIdle();
-      return;
-    }
-    stepPlaying();
-  } else {
-    if (M5.BtnA.wasPressed() && hdr) startPlaying();
-    else if (M5.BtnB.wasPressed() && hdr) { cycleSpeed(); idleSince = millis(); }
-    else if (usbPlugged()) idleSince = millis();
-    else if (millis() - idleSince > IDLE_SLEEP_MS) goToSleep();
+  switch (mode) {
+    case Mode::Menu:
+      if (M5.BtnA.wasClicked() && hdr) startPlaying();
+      else if (M5.BtnA.wasHold()) goToSleep();
+      else if (M5.BtnB.wasClicked() && hdr) {
+        cpm += SPEED_STEP;
+        if (cpm > SPEED_MAX) cpm = SPEED_MIN;
+        prefs.putInt("cpm", cpm);
+        drawMenu();
+      } else if (M5.BtnB.wasHold()) {
+        bright = (bright + 1) % BRIGHT_N;
+        prefs.putInt("bright", bright);
+        M5.Display.setBrightness(BRIGHT[bright]);
+        drawMenu();
+      } else if (millis() - idleSince > IDLE_SLEEP_MS) goToSleep();
+      break;
+
+    case Mode::Playing:
+      if (M5.BtnA.wasClicked()) toMenu();
+      else if (M5.BtnB.wasClicked()) toPaused();
+      else if (M5.BtnB.wasHold()) startReverse();
+      else stepPlaying();
+      break;
+
+    case Mode::Paused:
+      if (M5.BtnA.wasClicked()) startPlaying();
+      else if (M5.BtnB.wasClicked()) {
+        if (cur > 0) { --cur; drawUnit(cur); }
+        done = false;
+        savePos();
+      } else if (M5.BtnB.wasHold()) startReverse();
+      else if (millis() - idleSince > IDLE_SLEEP_MS) goToSleep();
+      break;
+
+    case Mode::Reverse:
+      if (!M5.BtnB.isPressed()) toPaused();   // 離したら一時停止
+      else stepReverse();
+      break;
   }
   delay(1);
 }
