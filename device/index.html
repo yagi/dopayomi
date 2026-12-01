@@ -27,6 +27,9 @@
   canvas { image-rendering: pixelated; border: 1px solid #4a2766; width: 480px; max-width: 100%; height: auto; }
   #log { white-space: pre-wrap; font-size: .88em; color: #b9a6c9; min-height: 1.5em; }
   #status b { color: #22e6ff; font-weight: 600; }
+  table.ops { border-collapse: collapse; width: 100%; font-size: .92em; }
+  table.ops th, table.ops td { border-bottom: 1px dotted #4a2766; padding: .35em .5em; text-align: left; vertical-align: top; }
+  table.ops th { color: #b9a6c9; font-weight: 500; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -59,6 +62,20 @@
     <button id="send" disabled>この本を端末に送る</button>
     <span class="muted" id="sendNote"></span>
   </div>
+
+  <h2>端末の操作</h2>
+  <table class="ops">
+    <tr><th></th><th>正面のボタン</th><th>右側面のボタン</th></tr>
+    <tr><th>止まっている</th><td>読み始める（文の頭から。読了していたら冒頭から）</td><td>—</td></tr>
+    <tr><th>読んでいる</th><td>止めて位置を保存し、眠る（USB でつないでいる間は眠らない）</td><td>速度を変える（毎分900〜1800字、150字ずつ。1800の次は900）</td></tr>
+    <tr><th>眠っている</th><td>起きて、文の頭から続きを読む（最初の数区切りはゆっくり）</td><td>—</td></tr>
+  </table>
+  <ul class="muted">
+    <li>止まった画面のまま90秒たつと眠ります（USB でつないでいる間は眠りません）。</li>
+    <li>速度は、最初は Dopayomi の設定に近い値で始まり、端末で変えたらその速さを覚えます。</li>
+    <li>左側面の電源ボタン: 短く押すと起動・リセット、2回押すと電源オフ、長押しで書き込みモード。</li>
+    <li>このページで「端末につなぐ」と、読んだ位置を同期します（先まで読んでいる方に合わせる）。つなぐ前に、正面のボタンで端末を起こしておいてください。</li>
+  </ul>
 </main>
 <script src="../budoux-ja.js"></script>
 <script src="../seg.js"></script>
