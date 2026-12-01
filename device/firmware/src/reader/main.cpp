@@ -13,6 +13,7 @@
 #include <Preferences.h>
 #include <esp_sleep.h>
 #include <driver/rtc_io.h>
+#include <driver/usb_serial_jtag.h>
 
 // ---------- 設定 ----------
 static constexpr gpio_num_t WAKE_PIN = GPIO_NUM_11;   // 正面のボタン
@@ -231,7 +232,7 @@ static void drawIdle() {
 }
 
 // ---------- 眠る ----------
-static bool usbPlugged() { return HWCDC::isPlugged(); }
+static bool usbPlugged() { return usb_serial_jtag_is_connected(); }
 
 static void goToSleep() {
   savePos();
@@ -306,7 +307,27 @@ static void cycleSpeed() {
 }
 
 // ---------- USB での通信 ----------
-static void reply(const char* s) { Serial.println(s); Serial.flush(); }
+// Arduino の Serial（HWCDC）は「ホストがつながっているか」の推定が外れると返事を捨てることがあったので、
+// ESP-IDF の USB Serial/JTAG ドライバを直接使う
+static void usbBegin() {
+  usb_serial_jtag_driver_config_t c = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+  c.rx_buffer_size = 8192;
+  c.tx_buffer_size = 1024;
+  usb_serial_jtag_driver_install(&c);
+}
+static void reply(const char* s) {
+  usb_serial_jtag_write_bytes(s, strlen(s), pdMS_TO_TICKS(200));
+  usb_serial_jtag_write_bytes("\n", 1, pdMS_TO_TICKS(200));
+}
+static String rxLine;
+static bool readLine(String& out) {   // 1行そろったら true（待たない）
+  uint8_t c;
+  while (usb_serial_jtag_read_bytes(&c, 1, 0) == 1) {
+    if (c == '\n') { out = rxLine; rxLine = ""; out.trim(); return true; }
+    if (rxLine.length() < 200) rxLine += (char)c;
+  }
+  return false;
+}
 
 static void cmdInfo() {
   if (!hdr) { reply("{\"id\":\"\"}"); return; }
@@ -332,7 +353,7 @@ static bool receiveBook(size_t size) {
     size_t have = 0;
     uint32_t last = millis();
     while (have < want) {
-      int n = Serial.read(buf + have, want - have);
+      int n = usb_serial_jtag_read_bytes(buf + have, want - have, pdMS_TO_TICKS(50));
       if (n > 0) { have += n; last = millis(); }
       else if (millis() - last > 5000) { ok = false; break; }
       else delay(1);
@@ -348,9 +369,8 @@ static bool receiveBook(size_t size) {
 }
 
 static void pollSerial() {
-  if (!Serial.available()) return;
-  String line = Serial.readStringUntil('\n');
-  line.trim();
+  String line;
+  if (!readLine(line)) return;
   if (line == "INFO") {
     cmdInfo();
   } else if (line.startsWith("PUT ")) {
@@ -400,9 +420,7 @@ static void pollSerial() {
 void setup() {
   auto cfg = M5.config();
   M5.begin(cfg);
-  Serial.setRxBufferSize(BLOCK * 2);
-  Serial.begin(115200);
-  Serial.setTimeout(2000);
+  usbBegin();
   M5.Display.setRotation(SCREEN_ROT);
   M5.Display.setBrightness(110);
   canvas.setColorDepth(16);
@@ -414,6 +432,7 @@ void setup() {
   loadPos();
   setupPalette();
 
+  reply("DPY hello");   // 起動した印（送り手は読み捨てる）
   if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0 && hdr) {
     while (M5.BtnA.isPressed()) { M5.update(); delay(10); }
     startPlaying();
