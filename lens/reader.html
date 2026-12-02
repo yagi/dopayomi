@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Dopayomi Lens</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <!-- Webフォントは見出し（題名と「設定」「書棚」「区切りの確認」）の文字だけを読み込む。本文と表示窓はOSのフォントを使い、読んでいる途中に通信が起きないようにする -->
@@ -141,8 +144,8 @@ body.immersive { overflow: hidden; }
   grid-template-columns: 1fr auto 1fr;   /* 中央列＝句読点を除いた本体。前後の記号は左右の列に逃がす */
   align-items: baseline;                 /* 列ごとに文字の大きさが違っても、ベースラインで揃える */
 }
-#chunk .lead { text-align: right; }
-#chunk .trail { text-align: left; }
+#chunk .lead { text-align: end; }     /* 論理方向で書くので、縦書きでも前の記号は中心の手前（上）に寄る */
+#chunk .trail { text-align: start; }
 #chunk .kana { font-size: calc(1em * var(--fs-kana, 1) / var(--fs-kanji, 1)); }
 /* 表示窓の書体: 自動はテーマのまま。明朝・ゴシックを選ぶとテーマより優先する */
 .stage.f-mincho #chunk { font-family: var(--sys-mincho); }
@@ -491,6 +494,25 @@ textarea[readonly] { color: var(--muted); }
 [data-skin="night"] .book.current::before { width: 1px; }
 [data-skin="night"] .addform { border-color: var(--rule); }
 [data-skin="night"] kbd { border-color: var(--rule); }
+/* 縦書き（試作）: 表示窓を縦長にして、文字を縦に流す。
+   グリッドの列は書字方向（縦書きでは上下）に沿うので、中央揃えの仕組みはそのまま使える */
+.stage.vert { height: min(72vh, 600px); }
+.stage.vert #chunk {
+  writing-mode: vertical-rl;
+  width: auto; height: 100%;
+  font-size: calc(clamp(26px, 6.4vh, 58px) * var(--fs-kanji, 1));
+  text-combine-upright: digits 2;   /* 2桁の数字は縦中横（対応ブラウザのみ） */
+}
+.stage.vert #chunk .rt {   /* ルビは親文字の右に */
+  left: 100%; top: 50%; bottom: auto; transform: translateY(-50%);
+  padding: 0 0 0 .15em;
+}
+/* 中央の目印は左右から差す横線に */
+:root .stage.vert::before, :root .stage.vert::after {
+  left: auto; top: 50%; bottom: auto; width: 20px; height: 2px; margin: -1px 0 0 0;
+}
+:root .stage.vert::before { left: calc(50% - 70px); }
+:root .stage.vert::after { right: calc(50% - 70px); }
 </style>
 <link rel="stylesheet" href="lens.css">
 </head>
@@ -585,6 +607,13 @@ textarea[readonly] { color: var(--muted); }
           <input type="radio" name="sfont" id="f-auto" value="auto" checked><label for="f-auto">自動</label>
           <input type="radio" name="sfont" id="f-mincho" value="mincho"><label for="f-mincho">明朝</label>
           <input type="radio" name="sfont" id="f-gothic" value="gothic"><label for="f-gothic">ゴシック</label>
+        </div>
+      </div>
+      <div class="field">
+        <span class="label">表示窓の向き</span>
+        <div class="seg" role="radiogroup" aria-label="表示窓の向き">
+          <input type="radio" name="dir" id="d-h" value="h" checked><label for="d-h">横書き</label>
+          <input type="radio" name="dir" id="d-v" value="v"><label for="d-v">縦書き</label>
         </div>
       </div>
       <div class="row">

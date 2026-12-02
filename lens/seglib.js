@@ -1,4 +1,6 @@
-/* ---- 区切りのロジック（DOMに依存しない） ---- */
+/* ドパ読み 区切りと表示時間のロジック（DOMに依存しない）
+ * ブラウザでは index.html から <script src="seg.js"> で読み込み、Node では require('./seg.js') で使える。
+ * 文節モードでは BudouX のパーサー（budoux-ja.js）を opts.parser に渡す。 */
 var RE_LATIN_WORD = /^[A-Za-zÀ-ɏ0-9'’\-]+$/;   // 欧文の単語（アクセント付き文字を含む）
 var RE_HIRA = /^[ぁ-ゖゝゞー]+$/;
 var RE_STOP = /^[、。，．！？!?…‥,.;；]+$/;          // ここで区切りを閉じる

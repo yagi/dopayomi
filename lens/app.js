@@ -25,7 +25,7 @@
   // スマホ（指で操作する小さな画面）では文字を大きめに始める
   var isPhone = false;
   try { isPhone = window.matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) <= 760; } catch (e) {}
-  var st = { v3: true, v4: true, v5: true, mode: 'bunsetsu', cpm: 1300, maxLen: 5, pause: 1.2, sfont: 'auto', immersive: true, autofull: false, skin: 'dopa', ruby: true, follow: true, fsKanji: 70, fsKana: 65, merge: true, terms: '', auto: true, book: 'sample' };
+  var st = { v3: true, v4: true, v5: true, mode: 'bunsetsu', cpm: 1300, maxLen: 5, pause: 1.2, sfont: 'auto', dir: 'h', immersive: true, autofull: false, skin: 'dopa', ruby: true, follow: true, fsKanji: 70, fsKana: 65, merge: true, terms: '', auto: true, book: 'sample' };
   if (isPhone) { st.fsKanji = 100; st.fsKana = 90; }
   var legacyText = null;   // 書棚ができる前に保存していた本文（あれば「前回の本文」として書棚に移す）
   try {
@@ -286,7 +286,8 @@
     el.maxLenLabel.textContent = st.mode === 'fixed' ? '1区切りの字数' : phraseMode() ? '1区切りの目安' : '1区切りの上限';
     el.maxLenHint.textContent = MAXLEN_HINTS[st.mode];
     el.pause.value = st.pause; el.pauseOut.textContent = st.pause === 0 ? 'なし' : '×' + st.pause.toFixed(1);
-    el.ruby.checked = st.ruby; el.stage.classList.toggle('noruby', !st.ruby); el.immersive.checked = st.immersive; el.autofull.checked = st.autofull; el.follow.checked = st.follow; el.merge.checked = st.merge; el.merge.disabled = !phraseMode(); el.auto.checked = st.auto; el.auto.disabled = el.terms.disabled = !phraseMode(); if (el.terms.value !== st.terms) el.terms.value = st.terms; el.stage.classList.toggle('f-mincho', st.sfont === 'mincho'); el.stage.classList.toggle('f-gothic', st.sfont === 'gothic');
+    el.ruby.checked = st.ruby; el.stage.classList.toggle('noruby', !st.ruby); el.immersive.checked = st.immersive; el.autofull.checked = st.autofull; el.follow.checked = st.follow; el.merge.checked = st.merge; el.merge.disabled = !phraseMode(); el.auto.checked = st.auto; el.auto.disabled = el.terms.disabled = !phraseMode(); if (el.terms.value !== st.terms) el.terms.value = st.terms; el.stage.classList.toggle('f-mincho', st.sfont === 'mincho'); el.stage.classList.toggle('f-gothic', st.sfont === 'gothic'); el.stage.classList.toggle('vert', st.dir === 'v');
+    var dr = document.querySelector('input[name="dir"][value="' + st.dir + '"]'); if (dr) dr.checked = true;
     var sf = document.querySelector('input[name="sfont"][value="' + st.sfont + '"]'); if (sf) sf.checked = true; el.fsKanji.value = st.fsKanji; el.fsKanjiOut.textContent = st.fsKanji + '%';
     el.fsKana.value = st.fsKana; el.fsKanaOut.textContent = st.fsKana + '%';
     el.stage.style.setProperty('--fs-kanji', st.fsKanji / 100); el.stage.style.setProperty('--fs-kana', st.fsKana / 100);
@@ -345,6 +346,9 @@
   el.ruby.addEventListener('change', function () { st.ruby = el.ruby.checked; syncUI(); save(); });
   document.querySelectorAll('input[name="sfont"]').forEach(function (r) {
     r.addEventListener('change', function () { st.sfont = r.value; syncUI(); save(); });
+  });
+  document.querySelectorAll('input[name="dir"]').forEach(function (r) {
+    r.addEventListener('change', function () { st.dir = r.value; syncUI(); show(); save(); });
   });
   document.querySelectorAll('input[name="skin"]').forEach(function (r) {
     r.addEventListener('change', function () { st.skin = r.value; syncUI(); show(); save(); });
