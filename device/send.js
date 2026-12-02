@@ -274,7 +274,7 @@
     var longest = list.slice(0, 400).reduce(function (a, c) { return c.t.length > a.length ? c.t : a; }, '');
     var sample = list.length > 3 ? list[Math.min(3, list.length - 1)].t : list[0].t;
     drawPreview(sample);
-    $('previewNote').textContent = '実寸の2倍で表示。収まらない区切りは横に縮めて出します（例: 「' + longest + '」）。';
+    $('previewNote').textContent = '端末と同じピクセル数（240×135）で表示。収まらない区切りは横に縮めて出します（例: 「' + longest + '」）。';
   }
 
   // ================= USB（Web Serial） =================
@@ -446,11 +446,15 @@
     COLORS.forEach(function (c) { var o = document.createElement('option'); o.value = c.id; o.textContent = c.name; sc.appendChild(o); });
     view.color = COLORS.filter(function (c) { return c.id === st.skin; })[0] || COLORS[0];
     sc.value = view.color.id;
-    view.font = st.sfont === 'mincho' || (st.sfont === 'auto' && st.skin === 'paper') ? 'mincho' : 'gothic';
+    var FONT_KEY = 'dopayomi-device-font';   // 書体は本体の見た目に関わらず明朝が既定。このページで選んだものを覚えておく
+    view.font = localStorage.getItem(FONT_KEY) === 'gothic' ? 'gothic' : 'mincho';
     $('font').value = view.font;
     view.size = defaultSize(); $('size').value = view.size;
     sc.addEventListener('change', function () { view.color = COLORS.filter(function (c) { return c.id === sc.value; })[0]; refreshPreview(); });
-    $('font').addEventListener('change', function () { view.font = $('font').value; refreshPreview(); });
+    $('font').addEventListener('change', function () {
+      view.font = $('font').value; refreshPreview();
+      try { localStorage.setItem(FONT_KEY, view.font); } catch (e) {}
+    });
     $('size').addEventListener('input', function () {
       view.size = +$('size').value; refreshPreview();
       try { localStorage.setItem(SIZE_KEY, view.size); } catch (e) {}
