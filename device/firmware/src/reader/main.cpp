@@ -70,6 +70,7 @@ static int cpm = 1350;
 static int bright = BRIGHT_DEFAULT;
 
 enum class Mode { Menu, Playing, Paused, Reverse, Ble };
+static volatile bool bleConnected = false, bleChanged = false;   // Bluetooth の接続（コールバックから変わる）
 static Mode mode = Mode::Menu;
 static uint32_t idleSince = 0;
 static uint32_t nextAt = 0;
@@ -421,7 +422,6 @@ static StreamBufferHandle_t bleRx = nullptr;
 static BLEServer bleServer;
 static BLECharacteristic bleTx;
 static bool bleInited = false, bleActive = false;
-static volatile bool bleConnected = false, bleChanged = false;
 static volatile uint16_t bleConn = 0;
 static uint32_t bleSince = 0;
 
