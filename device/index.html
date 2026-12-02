@@ -35,11 +35,12 @@
 <body>
 <main>
   <h1>Dopayomi 端末に送る</h1>
-  <p class="muted">M5StickS3 用。PC の Chrome か Edge で開いてください。区切り方・速度・句読点の間は <a href="../">Dopayomi</a> の設定をそのまま使います。ファームの書き込みは<a href="flash/">こちら</a>。</p>
+  <p class="muted">M5StickS3 用。PC の Chrome か Edge で開いてください（Bluetooth なら Android の Chrome でも）。区切り方・速度・句読点の間は <a href="../">Dopayomi</a> の設定をそのまま使います。ファームの書き込みは<a href="flash/">こちら</a>。</p>
 
   <div class="box">
     <div class="row">
-      <button id="connect">端末につなぐ</button>
+      <button id="connect">USB でつなぐ</button>
+      <button id="connectBt">Bluetooth でつなぐ</button>
       <span id="status">つながっていません</span>
     </div>
     <div id="log"></div>
@@ -65,18 +66,20 @@
 
   <h2>端末の操作</h2>
   <table class="ops">
-    <tr><th></th><th>正面 短押し</th><th>正面 長押し</th><th>側面 短押し</th><th>側面 長押し</th></tr>
-    <tr><th>スリープ</th><td>起きて続きを再生</td><td>—</td><td>—</td><td>—</td></tr>
-    <tr><th>メニュー</th><td>再生</td><td>スリープ</td><td>速度を変える（900〜1800字/分、150字ずつ）</td><td>明るさを変える（4段階）</td></tr>
-    <tr><th>再生中</th><td>メニューへ</td><td>—</td><td>一時停止</td><td>逆向きに再生（離すと一時停止）</td></tr>
-    <tr><th>一時停止中</th><td>その区切りから再生</td><td>—</td><td>1区切り戻る</td><td>逆向きに再生</td></tr>
+    <tr><th></th><th>正面 短押し</th><th>正面 長押し</th><th>側面 短押し</th><th>側面 長押し</th><th>放置</th></tr>
+    <tr><th>スリープ</th><td>起きて続きを再生</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
+    <tr><th>メニュー</th><td>再生</td><td>明るさを変える（3段階）</td><td>速度を変える（900〜1800字/分、150字ずつ）</td><td>Bluetooth の受付</td><td>10秒でスリープ</td></tr>
+    <tr><th>再生中</th><td>メニューへ</td><td>—</td><td>一時停止</td><td>逆向きに再生（離すと一時停止）</td><td>—</td></tr>
+    <tr><th>一時停止中</th><td>その区切りから再生</td><td>—</td><td>1区切り戻る</td><td>逆向きに再生</td><td>10秒でスリープ</td></tr>
+    <tr><th>Bluetooth 受付中</th><td>受付をやめてメニューへ</td><td>—</td><td>—</td><td>—</td><td>つながらないまま2分でメニューへ</td></tr>
   </table>
   <ul class="muted">
-    <li>メニューと一時停止中は、10秒そのままにすると位置を保存してスリープします（USB でつないでいても同じ）。</li>
-    <li>メニューには作品名・読んだ割合・速度・明るさ・電池の残りが出ます。</li>
+    <li>スリープの前に位置を保存します。USB でつないでいても、10秒そのままなら眠ります。Bluetooth の受付中とつながっている間は眠りません。</li>
+    <li>メニューには作品名・読み終わるまでの時間と残りの割合・速度・明るさ・電池の残りが出ます。</li>
     <li>速度は、最初は Dopayomi の設定に近い値で始まり、端末で変えたらその速さを覚えます。</li>
     <li>左側面の電源ボタン: 短く押すと起動・リセット（起動するとメニュー）、2回押すと電源オフ、長押しで書き込みモード。</li>
-    <li>このページで「端末につなぐ」と、読んだ位置を同期します（先まで読んでいる方に合わせる）。つなぐ前に、正面のボタンで端末を起こしておいてください。</li>
+    <li>このページでつなぐと、読んだ位置を同期します（先まで読んでいる方に合わせる）。USB のときは、つなぐ前に正面のボタンで端末を起こしておいてください。</li>
+    <li>Bluetooth のときは、端末のメニューで側面のボタンを長押しして「Bluetooth 受付中」にしてから「Bluetooth でつなぐ」を押し、出てきた一覧から Dopayomi を選びます。送る速さは USB より遅めです。</li>
   </ul>
 </main>
 <script src="../budoux-ja.js"></script>

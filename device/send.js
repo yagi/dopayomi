@@ -304,22 +304,19 @@
     $('previewNote').textContent = '端末と同じピクセル数（240×135）で表示。収まらない区切りは横に縮めて出します（例: 「' + longest + '」）。';
   }
 
-  // ================= USB（Web Serial） =================
-  var port = null, reader = null, lines = [], waiters = [], rxBuf = '', dev = null;
+  // ================= 端末とのつなぎ（USB / Bluetooth） =================
+  // どちらでも同じ「1行のコマンド＋本のバイト列」をやり取りする。link は { kind, write(bytes), close() }
+  var link = null, lines = [], waiters = [], rxBuf = '', dev = null, dec = new TextDecoder();
   function setStatus(s) { $('status').innerHTML = s; }
   function log(s) { $('log').textContent = s; }
-  function pump() {
-    reader.read().then(function (r) {
-      if (r.done) return;
-      rxBuf += new TextDecoder().decode(r.value, { stream: true });
-      var i;
-      while ((i = rxBuf.indexOf('\n')) >= 0) {
-        var line = rxBuf.slice(0, i).replace(/\r$/, ''); rxBuf = rxBuf.slice(i + 1);
-        if (!/^(\{|READY$|A$|OK$|ERR)/.test(line)) { if (line) console.log('端末:', line); continue; }   // 起動時のログなどは捨てる
-        if (waiters.length) waiters.shift()(line); else lines.push(line);
-      }
-      pump();
-    }, function () { disconnected(); });
+  function onBytes(u8) {   // 端末から届いたバイト列を行に分ける
+    rxBuf += dec.decode(u8, { stream: true });
+    var i;
+    while ((i = rxBuf.indexOf('\n')) >= 0) {
+      var line = rxBuf.slice(0, i).replace(/\r$/, ''); rxBuf = rxBuf.slice(i + 1);
+      if (!/^(\{|READY$|A$|OK$|ERR)/.test(line)) { if (line) console.log('端末:', line); continue; }   // 起動時のログなどは捨てる
+      if (waiters.length) waiters.shift()(line); else lines.push(line);
+    }
   }
   function readLine(ms) {
     if (lines.length) return Promise.resolve(lines.shift());
@@ -330,25 +327,64 @@
     });
   }
   function write(data) {
-    if (!port) return Promise.reject(new Error('端末との接続が切れました'));
-    var w = port.writable.getWriter();
-    return w.write(typeof data === 'string' ? new TextEncoder().encode(data) : data).then(function () { w.releaseLock(); });
+    if (!link) return Promise.reject(new Error('端末との接続が切れました'));
+    return link.write(typeof data === 'string' ? new TextEncoder().encode(data) : data);
   }
   function command(s, ms) { lines = []; return write(s + '\n').then(function () { return readLine(ms); }); }
+  function opened(l, label) {
+    link = l; lines = []; waiters = []; rxBuf = '';
+    $('connect').textContent = 'USB を切る'; $('connectBt').textContent = 'Bluetooth を切る';
+    $('connect').disabled = l.kind !== 'usb'; $('connectBt').disabled = l.kind !== 'ble';
+    setStatus(label + 'でつないでいます…');
+  }
+  function disconnect() {
+    var l = link; link = null;
+    if (l) l.close();
+    disconnected();
+  }
+  function disconnected() {
+    link = null; dev = null;
+    $('connect').textContent = 'USB でつなぐ'; $('connectBt').textContent = 'Bluetooth でつなぐ';
+    $('connect').disabled = false; $('connectBt').disabled = false;
+    setStatus('つながっていません');
+    updateSend(); renderShelf();
+  }
 
-  function connect() {
+  // ---- USB（Web Serial） ----
+  function connectUsb() {
     if (!('serial' in navigator)) { log('このブラウザは USB での接続に対応していません。PC の Chrome か Edge で開いてください。'); return; }
-    var picked = null;
+    var port = null, reader = null;
     navigator.serial.requestPort({ filters: [{ usbVendorId: 0x303a }] }).then(function (p) {
-      picked = p;
+      port = p;
       return p.open({ baudRate: 115200 });
     }).then(function () {
-      port = picked;
       reader = port.readable.getReader();
-      pump();
-      $('connect').textContent = '切断';
-      setStatus('つないでいます…');
-      return resetToApp();
+      var l = {
+        kind: 'usb', port: port,
+        write: function (u8) {
+          if (!port || !port.writable) return Promise.reject(new Error('端末との接続が切れました'));
+          var w = port.writable.getWriter();
+          return w.write(u8).then(function () { w.releaseLock(); }, function (e) { w.releaseLock(); throw e; });
+        },
+        close: function () {
+          if (reader) { reader.cancel().catch(function () {}); reader = null; }
+          var p = port; port = null;
+          if (p) p.close().catch(function () {});
+        }
+      };
+      (function pump() {
+        if (!reader) return;
+        reader.read().then(function (r) {
+          if (r.done) return;
+          onBytes(r.value);
+          pump();
+        }, function () { if (link === l) disconnected(); });
+      })();
+      opened(l, 'USB ');
+      // 端末（TinyUSB の CDC）は DTR が立つと「つながった」とみなして返事をする。
+      // RTS は立てない（RTS→両方→DTR→なし の順に変えると書き込みモードに入る作りなので、それを避ける）
+      return port.setSignals({ dataTerminalReady: true, requestToSend: false })
+        .then(function () { return new Promise(function (r) { setTimeout(r, 300); }); });
     }).then(sync).catch(function (e) {
       if (e && e.name === 'NotFoundError') return;   // 選ぶ画面を閉じた
       if (e && e.name === 'InvalidStateError') {   // 別のタブ（書き込みページなど）が端末をつかんでいる
@@ -358,29 +394,63 @@
       log('つなげませんでした: ' + (e.message || e) + '\n端末の画面が消えている（眠っている）ときは、正面のボタンで起こしてから、もう一度押してください。');
     });
   }
-  // 端末（TinyUSB の CDC）は DTR が立つと「つながった」とみなして返事をする。
-  // RTS は立てない（RTS→両方→DTR→なし の順に変えると書き込みモードに入る作りなので、それを避ける）
-  function resetToApp() {
-    return port.setSignals({ dataTerminalReady: true, requestToSend: false })
-      .then(function () { return new Promise(function (r) { setTimeout(r, 300); }); });
-  }
-  function disconnect() {
-    var p = port; port = null; dev = null;
-    if (reader) { reader.cancel().catch(function () {}); reader = null; }
-    if (p) p.close().catch(function () {});
-    disconnected();
-  }
-  function disconnected() {
-    port = null; dev = null;
-    $('connect').textContent = '端末につなぐ';
-    setStatus('つながっていません');
-    updateSend(); renderShelf();
+
+  // ---- Bluetooth（Web Bluetooth） ----
+  // 端末側はメニューで側面のボタンを長押しすると受付を始める。UUID は firmware/src/reader/main.cpp と同じ
+  var BLE_SERVICE = '8f6d0001-5a1e-4e0b-9c2d-6f3b2a1d0001';
+  var BLE_RX = '8f6d0002-5a1e-4e0b-9c2d-6f3b2a1d0001';   // ページ → 端末
+  var BLE_TX = '8f6d0003-5a1e-4e0b-9c2d-6f3b2a1d0001';   // 端末 → ページ（通知）
+  function connectBle() {
+    if (!navigator.bluetooth) { log('このブラウザは Bluetooth での接続に対応していません。PC か Android の Chrome / Edge で開いてください。'); return; }
+    var device = null, rx = null, chunk = 240;
+    navigator.bluetooth.requestDevice({ filters: [{ services: [BLE_SERVICE] }] }).then(function (d) {
+      device = d;
+      setStatus('Bluetooth でつないでいます…');
+      return d.gatt.connect();
+    }).then(function (server) {
+      return server.getPrimaryService(BLE_SERVICE);
+    }).then(function (svc) {
+      return Promise.all([svc.getCharacteristic(BLE_RX), svc.getCharacteristic(BLE_TX)]);
+    }).then(function (c) {
+      rx = c[0];
+      var tx = c[1];
+      tx.addEventListener('characteristicvaluechanged', function (ev) {
+        var v = ev.target.value;
+        onBytes(new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
+      });
+      var l = {
+        kind: 'ble',
+        write: function (u8) {   // 一度に送れる大きさは環境で違うので、失敗したら半分にして送り直す
+          var at = 0;
+          function next() {
+            if (at >= u8.length) return Promise.resolve();
+            if (!device || !device.gatt.connected) return Promise.reject(new Error('端末との接続が切れました'));
+            var part = u8.subarray(at, Math.min(at + chunk, u8.length));
+            var w = rx.writeValueWithoutResponse ? rx.writeValueWithoutResponse(part) : rx.writeValue(part);
+            return w.then(function () { at += part.length; return next(); }, function (e) {
+              if (chunk > 20 && device.gatt.connected) { chunk = Math.max(20, chunk >> 1); return next(); }
+              throw e;
+            });
+          }
+          return next();
+        },
+        close: function () { var d = device; device = null; if (d && d.gatt.connected) d.gatt.disconnect(); }
+      };
+      device.addEventListener('gattserverdisconnected', function () { if (link === l) { disconnected(); log('Bluetooth の接続が切れました。'); } });
+      opened(l, 'Bluetooth ');
+      return tx.startNotifications();
+    }).then(sync).catch(function (e) {
+      if (e && e.name === 'NotFoundError') { if (!link) log(''); return; }   // 選ぶ画面を閉じた
+      if (device && device.gatt.connected) device.gatt.disconnect();
+      if (link) disconnected();
+      log('Bluetooth でつなげませんでした: ' + (e.message || e) + '\n端末のメニューで側面のボタンを長押しして「Bluetooth 受付中」にしてから、もう一度押してください。');
+    });
   }
 
   // 読んだ位置の同期: 先まで読んでいる方を採る
   function waitInfo(tries) {   // つないだ直後は端末が再起動していることがあるので、返事が来るまで何度か聞く
     return command('INFO', 1000).catch(function (e) {
-      if (tries <= 1 || !port) throw e;
+      if (tries <= 1 || !link) throw e;
       return new Promise(function (r) { setTimeout(r, 500); }).then(function () { return waitInfo(tries - 1); });
     });
   }
@@ -416,7 +486,7 @@
   }
 
   function sendBook() {
-    if (!sel || !port) return;
+    if (!sel || !link) return;
     var b = sel, bin;
     $('send').disabled = true;
     log('区切っています…');
@@ -465,8 +535,8 @@
     loadText(b).then(segmentBook).then(function (chunks) { if (sel === b) { previewChunks = chunks; refreshPreview(); } });
   }
   function updateSend() {
-    $('send').disabled = !(sel && port);
-    $('sendNote').textContent = !sel ? '書棚から本を選んでください' : !port ? '先に端末につないでください' : '';
+    $('send').disabled = !(sel && link);
+    $('sendNote').textContent = !sel ? '書棚から本を選んでください' : !link ? '先に端末につないでください' : '';
   }
   function init() {
     var sc = $('color');
@@ -486,9 +556,11 @@
       view.size = +$('size').value; refreshPreview();
       try { localStorage.setItem(SIZE_KEY, view.size); } catch (e) {}
     });
-    $('connect').addEventListener('click', function () { if (port) disconnect(); else connect(); });
+    $('connect').addEventListener('click', function () { if (link) disconnect(); else connectUsb(); });
+    $('connectBt').addEventListener('click', function () { if (link) disconnect(); else connectBle(); });
+    if (!navigator.bluetooth) $('connectBt').hidden = true;
     $('send').addEventListener('click', sendBook);
-    if ('serial' in navigator) navigator.serial.addEventListener('disconnect', function (e) { if (port && e.target === port) disconnected(); });
+    if ('serial' in navigator) navigator.serial.addEventListener('disconnect', function (e) { if (link && link.port === e.target) disconnected(); });
     else log('このブラウザは USB での接続に対応していません。PC の Chrome か Edge で開いてください。');
     refreshPreview(); updateSend();
     loadShelf();
