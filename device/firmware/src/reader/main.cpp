@@ -276,8 +276,8 @@ static uint32_t remainingMs() {   // 今の速さで、今の区切りから最�
 static void drawMenu() {
   if (!hdr) { drawLines("本が入っていません", "Dopayomi の「端末に送る」から"); return; }
   const lgfx::IFont* L = &fonts::lgfxJapanGothicP_16;   // ラベル・単位
-  const lgfx::IFont* B = &fonts::FreeSansBold18pt7b;     // 大きい数字
-  const lgfx::IFont* M = &fonts::FreeSansBold12pt7b;     // 中くらいの数字
+  const lgfx::IFont* M = &fonts::FreeSansBold12pt7b;     // 数字（すべて同じ大きさ）
+  const lgfx::IFont* B = M;
   uint16_t hi = palette[3], lo = palette[2];
   char a[16], b[16], c[16], d[16];
   canvas.fillScreen(palette[0]);
