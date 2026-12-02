@@ -397,13 +397,14 @@
 
   // ---- Bluetooth（Web Bluetooth） ----
   // 端末側はメニューで側面のボタンを長押しすると受付を始める。UUID は firmware/src/reader/main.cpp と同じ
-  var BLE_SERVICE = '8f6d0001-5a1e-4e0b-9c2d-6f3b2a1d0001';
-  var BLE_RX = '8f6d0002-5a1e-4e0b-9c2d-6f3b2a1d0001';   // ページ → 端末
-  var BLE_TX = '8f6d0003-5a1e-4e0b-9c2d-6f3b2a1d0001';   // 端末 → ページ（通知）
+  // 端末はコア付属の BLEStream（Nordic UART Service）。UUID は NUS の決まりのもの
+  var BLE_SERVICE = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+  var BLE_RX = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';   // ページ → 端末（write）
+  var BLE_TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';   // 端末 → ページ（notify）
   function connectBle() {
     if (!navigator.bluetooth) { log('このブラウザは Bluetooth での接続に対応していません。PC か Android の Chrome / Edge で開いてください。'); return; }
     var device = null, rx = null, chunk = 240;
-    navigator.bluetooth.requestDevice({ filters: [{ services: [BLE_SERVICE] }] }).then(function (d) {
+    navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'Dopayomi' }, { services: [BLE_SERVICE] }], optionalServices: [BLE_SERVICE] }).then(function (d) {
       device = d;
       setStatus('Bluetooth でつないでいます…');
       log('Bluetooth: 接続中…');

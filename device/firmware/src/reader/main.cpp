@@ -416,28 +416,32 @@ static void usbBegin() {
   Serial.begin();
 }
 
-// Bluetooth（BLE）: 書き込み用と通知用の2つの characteristic で、USB と同じバイト列を流す
-static const char* BLE_SERVICE = "8f6d0001-5a1e-4e0b-9c2d-6f3b2a1d0001";
-static const char* BLE_RX = "8f6d0002-5a1e-4e0b-9c2d-6f3b2a1d0001";   // ブラウザ → 端末（write）
-static const char* BLE_TX = "8f6d0003-5a1e-4e0b-9c2d-6f3b2a1d0001";   // 端末 → ブラウザ（notify）
+// Bluetooth（BLE）: コア付属の BLEStream（Nordic UART Service）で、USB と同じバイト列を流す
+// UUID は NUS の決まりのもの（サービス 6e400001-…、RX 6e400002-…、TX 6e400003-…）
 static constexpr uint32_t BLE_WAIT_MS = 120 * 1000;   // つながらないまま待つ時間
-static StreamBufferHandle_t bleRx = nullptr;
-static BLEServer bleServer;
-static BLECharacteristic bleTx;
-static bool bleInited = false, bleActive = false;
-static volatile uint16_t bleConn = 0;
+static BLEStream bleStream(16384);
+static bool bleActive = false;
 static uint32_t bleSince = 0;
 
 struct BleLink : Link {
-  int available() override { return bleRx ? (int)xStreamBufferBytesAvailable(bleRx) : 0; }
-  int read(uint8_t* b, size_t n) override { return bleRx ? (int)xStreamBufferReceive(bleRx, b, n, 0) : 0; }
+  int available() override { return bleStream.available(); }
+  int read(uint8_t* b, size_t n) override {
+    size_t k = 0;
+    while (k < n && bleStream.available() > 0) {
+      int c = bleStream.read();
+      if (c < 0) break;
+      b[k++] = (uint8_t)c;
+    }
+    bleRxBytes += k;
+    return (int)k;
+  }
   void send(const char* s) override {
     if (!bleConnected) return;
     String line = String(s) + "\n";
-    for (size_t i = 0; i < line.length(); i += 20) {   // 最小の MTU でも通る大きさに分けて通知
+    for (size_t i = 0; i < line.length(); i += 20) {   // 最小の MTU でも通る大きさに分けて送る
       size_t n = min((size_t)20, line.length() - i);
       bool ok = false;
-      for (int k = 0; k < 50 && !(ok = (bool)bleTx.notify(bleConn, (const uint8_t*)line.c_str() + i, n)); k++) delay(4);   // 詰まっていたら少し待つ
+      for (int k = 0; k < 50 && !(ok = bleStream.write((const uint8_t*)line.c_str() + i, n) == n); k++) delay(4);   // 詰まっていたら少し待つ
       if (ok) bleTxOk++; else bleTxFail++;
     }
   }
@@ -445,39 +449,25 @@ struct BleLink : Link {
 static BleLink bleLink;
 
 static void bleStart() {
-  if (!bleInited) {
-    bleRx = xStreamBufferCreate(16384, 1);
-    BLE.begin("Dopayomi");
-    BLE.setMTU(517);
-    bleServer = BLE.createServer();
-    bleServer.onConnect([](BLEServer&, const BLEConnInfo& c) { bleConn = c.getHandle(); bleConnected = true; bleChanged = true; });
-    bleServer.onDisconnect([](BLEServer&, const BLEConnInfo&, uint8_t) { bleConnected = false; bleChanged = true; });
-    static const BLEUUID svcId(BLE_SERVICE), rxId(BLE_RX), txId(BLE_TX);
-    BLEService svc = bleServer.createService(svcId);
-    BLECharacteristic rx = svc.createCharacteristic(rxId, BLEProperty::Write | BLEProperty::WriteNR, BLEPermission::WriteOpen);
-    rx.onWrite([](BLECharacteristic& c, const BLEConnInfo&) {
-      size_t n = 0;
-      const uint8_t* v = c.getValue(&n);
-      if (bleRx && v && n) { xStreamBufferSend(bleRx, v, n, 0); bleRxBytes += n; }
-    });
-    bleTx = svc.createCharacteristic(txId, BLEProperty::Notify, BLEPermission::ReadOpen);   // 通知の購読（CCCD）は自動で付く
-    bleServer.start();
-    BLE.getAdvertising().addServiceUUID(svcId);
-    bleInited = true;
-  }
-  xStreamBufferReset(bleRx);
+  bleStream.onConnect([](const BLEConnInfo&) { bleConnected = true; bleChanged = true; });
+  bleStream.onDisconnect([](const BLEConnInfo&, uint8_t) { bleConnected = false; bleChanged = true; });
   bleLink.rxLine = "";
-  BLE.startAdvertising();
   bleChanged = false;
+  bleConnected = false;
   bleRxBytes = bleTxOk = bleTxFail = 0;
+  BTStatus st = bleStream.begin("Dopayomi");
+  if (!st) { drawLines("Bluetooth を始められません", st.toString()); delay(2000); return; }
+  BLE.setMTU(517);
   bleActive = true;
   bleSince = millis();
 }
 static void bleStop() {
   if (!bleActive) return;
-  BLE.stopAdvertising();
-  if (bleConnected) bleServer.disconnect(bleConn);
   bleActive = false;
+  bleStream.end();   // 広告を止め、つながっている相手を切る
+  while (bleStream.available() > 0) bleStream.read();
+  bleConnected = false;
+  bleChanged = false;
 }
 
 static Link* act = &usbLink;   // 今の返事の送り先
@@ -619,9 +609,8 @@ void loop() {
         prefs.putInt("cpm", cpm);
         drawMenu();
       } else if (M5.BtnB.wasHold()) {
-        mode = Mode::Ble;
         bleStart();
-        drawBle();
+        if (bleActive) { mode = Mode::Ble; drawBle(); } else toMenu();
       } else if (millis() - idleSince > IDLE_SLEEP_MS) goToSleep();
       break;
 
