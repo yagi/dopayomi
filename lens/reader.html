@@ -291,6 +291,9 @@ textarea {
 .check[hidden] { display: none; }
 .addform textarea { min-height: 110px; }
 .addform .row { justify-content: flex-start; }
+.bookmeta { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.bookmeta[hidden] { display: none; }
+.bookmeta input { flex: 1 1 12em; min-width: 0; }
 .filebtn { cursor: pointer; }
 .filebtn input { font: inherit; font-size: 12.5px; }
 details > summary { cursor: pointer; color: var(--muted); font-size: 13.5px; letter-spacing: .1em; }
@@ -644,6 +647,10 @@ textarea[readonly] { color: var(--muted); }
       <p class="hint" id="shelfNote"></p>
       <details id="textBox" open>
         <summary>本文を表示</summary>
+        <div class="bookmeta" id="bookMeta" hidden>
+          <input type="text" id="editTitle" placeholder="題名" autocomplete="off" aria-label="読んでいる本の題名">
+          <input type="text" id="editAuthor" placeholder="著者（なくても可）" autocomplete="off" aria-label="読んでいる本の著者">
+        </div>
         <textarea id="text" spellcheck="false" aria-label="読んでいる本の本文"></textarea>
         <p class="hint" id="textNote"></p>
       </details>

@@ -521,7 +521,10 @@
   function showText(b) {
     el.text.value = cur.text;
     el.text.readOnly = b.kind !== 'user';
-    $('textNote').textContent = b.kind === 'user' ? '書き換えると保存されます。本文が変わると読んだ位置は冒頭に戻ります。'
+    $('bookMeta').hidden = b.kind !== 'user';   // 自分で追加した本だけ、題名と著者も直せる
+    $('editTitle').value = b.kind === 'user' ? b.title || '' : '';
+    $('editAuthor').value = b.kind === 'user' ? b.author || '' : '';
+    $('textNote').textContent = b.kind === 'user' ? '題名・著者・本文は書き換えると保存されます。本文が変わると読んだ位置は冒頭に戻ります。'
       : b.kind === 'aozora' ? ''
       : b.kind === 'screen' ? '画面から取り込んだ文です。直すときは「書棚に保存」してから書き換えてください。'
       : 'サンプルは書き換えられません。';
@@ -542,6 +545,20 @@
       editTimer = setTimeout(function () { dbReq('readwrite', function (s) { return s.put(userBookRecord(b)); }); renderShelf(); }, 500);
     }
   });
+
+  var metaTimer = null;
+  function editMeta() {
+    if (cur.kind !== 'user') return;
+    var b = books.filter(function (x) { return x.id === cur.id; })[0];
+    if (!b) return;
+    b.title = cur.title = $('editTitle').value.trim();
+    b.author = cur.author = $('editAuthor').value.trim();
+    renderShelf();
+    clearTimeout(metaTimer);
+    metaTimer = setTimeout(function () { dbReq('readwrite', function (s) { return s.put(userBookRecord(b)); }); }, 500);
+  }
+  $('editTitle').addEventListener('input', editMeta);
+  $('editAuthor').addEventListener('input', editMeta);
 
   function addBook(title, author, text, colophon, ruby) {
     var b = { id: 'u' + Date.now().toString(36), title: title, author: author, kind: 'user', text: text, ruby: ruby || [], colophon: colophon || '', chars: text.replace(/\s/g, '').length, added: Date.now() };

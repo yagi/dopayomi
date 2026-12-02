@@ -291,6 +291,9 @@ textarea {
 .check[hidden] { display: none; }
 .addform textarea { min-height: 110px; }
 .addform .row { justify-content: flex-start; }
+.bookmeta { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.bookmeta[hidden] { display: none; }
+.bookmeta input { flex: 1 1 12em; min-width: 0; }
 .filebtn { cursor: pointer; }
 .filebtn input { font: inherit; font-size: 12.5px; }
 details > summary { cursor: pointer; color: var(--muted); font-size: 13.5px; letter-spacing: .1em; }
@@ -642,6 +645,10 @@ textarea[readonly] { color: var(--muted); }
       <p class="hint" id="shelfNote"></p>
       <details id="textBox" open>
         <summary>本文を表示</summary>
+        <div class="bookmeta" id="bookMeta" hidden>
+          <input type="text" id="editTitle" placeholder="題名" autocomplete="off" aria-label="読んでいる本の題名">
+          <input type="text" id="editAuthor" placeholder="著者（なくても可）" autocomplete="off" aria-label="読んでいる本の著者">
+        </div>
         <textarea id="text" spellcheck="false" aria-label="読んでいる本の本文"></textarea>
         <p class="hint" id="textNote"></p>
       </details>
@@ -1189,7 +1196,10 @@ textarea[readonly] { color: var(--muted); }
   function showText(b) {
     el.text.value = cur.text;
     el.text.readOnly = b.kind !== 'user';
-    $('textNote').textContent = b.kind === 'user' ? '書き換えると保存されます。本文が変わると読んだ位置は冒頭に戻ります。'
+    $('bookMeta').hidden = b.kind !== 'user';   // 自分で追加した本だけ、題名と著者も直せる
+    $('editTitle').value = b.kind === 'user' ? b.title || '' : '';
+    $('editAuthor').value = b.kind === 'user' ? b.author || '' : '';
+    $('textNote').textContent = b.kind === 'user' ? '題名・著者・本文は書き換えると保存されます。本文が変わると読んだ位置は冒頭に戻ります。'
       : b.kind === 'aozora' ? ''
       : 'サンプルは書き換えられません。';
     if (b.kind === 'aozora' && b.card) {
@@ -1209,6 +1219,20 @@ textarea[readonly] { color: var(--muted); }
       editTimer = setTimeout(function () { dbReq('readwrite', function (s) { return s.put(userBookRecord(b)); }); renderShelf(); }, 500);
     }
   });
+
+  var metaTimer = null;
+  function editMeta() {
+    if (cur.kind !== 'user') return;
+    var b = books.filter(function (x) { return x.id === cur.id; })[0];
+    if (!b) return;
+    b.title = cur.title = $('editTitle').value.trim();
+    b.author = cur.author = $('editAuthor').value.trim();
+    renderShelf();
+    clearTimeout(metaTimer);
+    metaTimer = setTimeout(function () { dbReq('readwrite', function (s) { return s.put(userBookRecord(b)); }); }, 500);
+  }
+  $('editTitle').addEventListener('input', editMeta);
+  $('editAuthor').addEventListener('input', editMeta);
 
   function addBook(title, author, text, colophon, ruby) {
     var b = { id: 'u' + Date.now().toString(36), title: title, author: author, kind: 'user', text: text, ruby: ruby || [], colophon: colophon || '', chars: text.replace(/\s/g, '').length, added: Date.now() };
