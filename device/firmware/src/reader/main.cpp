@@ -282,8 +282,10 @@ static void drawMenu() {
   char a[16], b[16], c[16], d[16];
   canvas.fillScreen(palette[0]);
   drawTitle(6);
+  snprintf(d, sizeof(d), "%d", cpm);
+  drawRow(64, {{"速度", L, lo}, {d, M, hi}, {"字/分", L, lo}});
   if (done) {
-    drawRow(64, {{"読了", L, hi}});
+    drawRow(96, {{"読了", L, hi}});
   } else {
     uint32_t mins = (remainingMs() + 59999) / 60000;
     int pct = hdr->unit_count > 1 ? (int)(100ULL * (hdr->unit_count - 1 - cur) / (hdr->unit_count - 1)) : 0;
@@ -291,14 +293,12 @@ static void drawMenu() {
     if (mins >= 60) {
       snprintf(a, sizeof(a), "%u", (unsigned)(mins / 60));
       snprintf(b, sizeof(b), "%u", (unsigned)(mins % 60));
-      drawRow(64, {{"あと", L, lo}, {a, B, hi}, {"時間", L, lo}, {b, B, hi}, {"分（残り", L, lo}, {c, M, hi}, {"%）", L, lo}});
+      drawRow(96, {{"あと", L, lo}, {a, B, hi}, {"時間", L, lo}, {b, B, hi}, {"分（残り", L, lo}, {c, M, hi}, {"%）", L, lo}});
     } else {
       snprintf(a, sizeof(a), "%u", (unsigned)mins);
-      drawRow(64, {{"あと", L, lo}, {a, B, hi}, {"分（残り", L, lo}, {c, M, hi}, {"%）", L, lo}});
+      drawRow(96, {{"あと", L, lo}, {a, B, hi}, {"分（残り", L, lo}, {c, M, hi}, {"%）", L, lo}});
     }
   }
-  snprintf(a, sizeof(a), "%d", cpm);
-  drawRow(96, {{a, B, hi}, {"字/分", L, lo}});
   snprintf(b, sizeof(b), "%d", BRIGHT[bright]);
   snprintf(d, sizeof(d), "%d", (int)M5.Power.getBatteryLevel());
   drawRow(122, {{"明るさ", L, lo}, {b, M, hi}, {"　電池", L, lo}, {d, M, hi}, {"%", L, lo}});
