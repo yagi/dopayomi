@@ -529,8 +529,14 @@
       var p = loadProgress()[b.id];   // 書棚で読んだ位置から始める
       if (p && p.hash === hashText(b.text)) return p.done ? command('DONE') : command('SEEK ' + (p.offset || 0));
     }).then(function () {
-      log('送りました。端末の正面のボタンで読み始められます。');
       return command('INFO').then(function (l) { dev = JSON.parse(l); setStatus('<b>つながりました</b>　「' + b.title + '」'); renderShelf(); });
+    }).then(function () {
+      if (link && link.kind === 'ble') {   // 送り終えたら Bluetooth はつないでおく理由がないので切る（端末はメニューに戻る）
+        disconnect();
+        log('送りました。Bluetooth は切りました。端末の正面のボタンで読み始められます。');
+      } else {
+        log('送りました。端末の正面のボタンで読み始められます。');
+      }
     }).catch(function (e) {
       log('送れませんでした: ' + (e.message || e));
     }).then(updateSend);
