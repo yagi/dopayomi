@@ -3,7 +3,7 @@
 // モードとボタン（正面 = A / G11、右側面 = B / G12）
 //               正面 短押し        正面 長押し   側面 短押し      側面 長押し
 //   スリープ    起きて再生          —             —                —
-//   メニュー    再生                スリープ      速度を変える     明るさを変える
+//   メニュー    再生                明るさを変える 速度を変える    Bluetooth の受付
 //   再生中      メニューへ          —             一時停止         逆向きに再生（離すと一時停止）
 //   一時停止中  再生（その区切りから）—           1区切り戻る      逆向きに再生
 //   メニューと一時停止中は、10秒そのままなら位置を保存してスリープ（USB でつないでいても同じ）
@@ -27,10 +27,9 @@ static constexpr int SCREEN_ROT = 3;                  // 診断で決めた向�
 static constexpr uint32_t IDLE_SLEEP_MS = 10 * 1000;  // メニュー・一時停止中に放置したら眠る
 static constexpr uint32_t HOLD_MS = 450;              // 長押しとみなす時間
 static constexpr int SPEED_MIN = 900, SPEED_MAX = 1800, SPEED_STEP = 150;
-static const uint8_t BRIGHT[] = {16, 40, 90, 160};    // 明るさ4段階（暗い・やや暗い・標準・明るい）
+static const uint8_t BRIGHT[] = {8, 16, 150};         // 明るさ3段階（真っ暗向け・暗めの室内・屋外）
 static constexpr int BRIGHT_N = sizeof(BRIGHT) / sizeof(BRIGHT[0]);
 static constexpr int BRIGHT_DEFAULT = 1;
-static const char* BRIGHT_NAME[] = {"暗い", "やや暗い", "標準", "明るい"};
 static const float RAMP[] = {1.6f, 1.4f, 1.2f, 1.1f};  // 再開直後の助走（表示時間の倍率）
 static constexpr int RAMP_N = sizeof(RAMP) / sizeof(RAMP[0]);
 static constexpr int MARGIN = 4;                      // 左右の余白(px)
@@ -45,7 +44,8 @@ struct __attribute__((packed)) Header {
   uint32_t glyph_index_off, glyph_data_off, unit_index_off, unit_data_off;
   uint32_t text_len;
   uint16_t pause100, cpm, fg, bg;
-  char reserved[12];
+  uint32_t title_img_off;   // 題名の画像（u16 幅, u16 高さ, 2bpp）。0 なら無し
+  char reserved[8];
   char id[64];
   char hash[24];
   char title[112];
@@ -215,13 +215,13 @@ static void drawBuild() {   // メニューの右下に、焼いたファーム�
   canvas.setFont(&fonts::Font0);
   canvas.setTextDatum(bottom_right);
   canvas.setTextColor(palette[1], palette[0]);
-  canvas.drawString(DPY_BUILD, canvas.width() - 2, canvas.height() - 2);
+  canvas.drawString(DPY_BUILD, canvas.width() - 2, canvas.height() - 1);
 }
 static void drawLines(const char* a, const char* b = nullptr, const char* c = nullptr) {
   canvas.fillScreen(palette[0]);
   canvas.setTextColor(palette[3], palette[0]);
   canvas.setTextDatum(middle_center);
-  canvas.setFont(&fonts::efontJA_16);
+  canvas.setFont(&fonts::lgfxJapanGothicP_16);
   int cx = canvas.width() / 2, cy = canvas.height() / 2 - 4;
   const char* ls[3] = {a, b, c};
   int n = c ? 3 : b ? 2 : 1;
@@ -229,14 +229,77 @@ static void drawLines(const char* a, const char* b = nullptr, const char* c = nu
   drawBuild();
   canvas.pushSprite(0, 0);
 }
+// 1行を「部品（文字列・フォント・色）」の並びで中央に描く
+struct Part { const char* t; const lgfx::IFont* f; uint16_t c; };
+static void drawRow(int baseline, std::initializer_list<Part> parts) {
+  int w = 0;
+  for (auto& p : parts) { canvas.setFont(p.f); w += canvas.textWidth(p.t); }
+  int x = (canvas.width() - w) / 2;
+  canvas.setTextDatum(baseline_left);
+  for (auto& p : parts) {
+    canvas.setFont(p.f);
+    canvas.setTextColor(p.c, palette[0]);
+    canvas.drawString(p.t, x, baseline);
+    x += canvas.textWidth(p.t);
+  }
+}
+// 題名: 送り手が本と同じ書体で描いた画像があればそれを、無ければ内蔵の書体で
+static void drawTitle(int top) {
+  if (hdr->title_img_off && hdr->title_img_off + 4 < bookSize) {
+    const uint8_t* p = book + hdr->title_img_off;
+    int w = p[0] | p[1] << 8, h = p[2] | p[3] << 8, rb = (w + 3) / 4;
+    if (hdr->title_img_off + 4 + (size_t)rb * h <= bookSize) {
+      int x0 = (canvas.width() - w) / 2;
+      for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+          uint8_t v = (p[4 + y * rb + (x >> 2)] >> (6 - 2 * (x & 3))) & 3;
+          if (v) canvas.drawPixel(x0 + x, top + y, palette[v]);
+        }
+      return;
+    }
+  }
+  canvas.setFont(&fonts::lgfxJapanGothicP_20);
+  canvas.setTextDatum(top_center);
+  canvas.setTextColor(palette[3], palette[0]);
+  canvas.drawString(hdr->title, canvas.width() / 2, top);
+}
+static uint32_t durationMs(const UnitHead* u);
+static uint32_t remainingMs() {   // 今の速さで、今の区切りから最後までにかかる時間
+  uint64_t ms = 0;
+  for (uint32_t i = cur; i < hdr->unit_count; ++i) ms += durationMs(unitAt(i));
+  return (uint32_t)(ms > 0xFFFFFFFFULL ? 0xFFFFFFFFULL : ms);
+}
 static void drawMenu() {
   if (!hdr) { drawLines("本が入っていません", "Dopayomi の「端末に送る」から"); return; }
-  char l2[48], l3[48];
-  int pct = hdr->unit_count > 1 ? (int)(100ULL * cur / (hdr->unit_count - 1)) : 0;
-  if (done) snprintf(l2, sizeof(l2), "読了　毎分%d字", cpm);
-  else snprintf(l2, sizeof(l2), "%d%%　毎分%d字", pct, cpm);
-  snprintf(l3, sizeof(l3), "明るさ %s　電池 %d%%", BRIGHT_NAME[bright], (int)M5.Power.getBatteryLevel());
-  drawLines(hdr->title, l2, l3);
+  const lgfx::IFont* L = &fonts::lgfxJapanGothicP_16;   // ラベル・単位
+  const lgfx::IFont* B = &fonts::FreeSansBold18pt7b;     // 大きい数字
+  const lgfx::IFont* M = &fonts::FreeSansBold12pt7b;     // 中くらいの数字
+  uint16_t hi = palette[3], lo = palette[2];
+  char a[16], b[16], c[16], d[16];
+  canvas.fillScreen(palette[0]);
+  drawTitle(6);
+  if (done) {
+    drawRow(64, {{"読了", L, hi}});
+  } else {
+    uint32_t mins = (remainingMs() + 59999) / 60000;
+    int pct = hdr->unit_count > 1 ? (int)(100ULL * (hdr->unit_count - 1 - cur) / (hdr->unit_count - 1)) : 0;
+    snprintf(c, sizeof(c), "%d", pct);
+    if (mins >= 60) {
+      snprintf(a, sizeof(a), "%u", (unsigned)(mins / 60));
+      snprintf(b, sizeof(b), "%u", (unsigned)(mins % 60));
+      drawRow(64, {{"あと", L, lo}, {a, B, hi}, {"時間", L, lo}, {b, B, hi}, {"分（残り", L, lo}, {c, M, hi}, {"%）", L, lo}});
+    } else {
+      snprintf(a, sizeof(a), "%u", (unsigned)mins);
+      drawRow(64, {{"あと", L, lo}, {a, B, hi}, {"分（残り", L, lo}, {c, M, hi}, {"%）", L, lo}});
+    }
+  }
+  snprintf(a, sizeof(a), "%d", cpm);
+  drawRow(96, {{a, B, hi}, {"字/分", L, lo}});
+  snprintf(b, sizeof(b), "%d", BRIGHT[bright]);
+  snprintf(d, sizeof(d), "%d", (int)M5.Power.getBatteryLevel());
+  drawRow(122, {{"明るさ", L, lo}, {b, M, hi}, {"　電池", L, lo}, {d, M, hi}, {"%", L, lo}});
+  drawBuild();
+  canvas.pushSprite(0, 0);
 }
 
 // ---------- 眠る ----------
@@ -455,16 +518,15 @@ void loop() {
   switch (mode) {
     case Mode::Menu:
       if (M5.BtnA.wasClicked() && hdr) startPlaying();
-      else if (M5.BtnA.wasHold()) goToSleep();
-      else if (M5.BtnB.wasClicked() && hdr) {
-        cpm += SPEED_STEP;
-        if (cpm > SPEED_MAX) cpm = SPEED_MIN;
-        prefs.putInt("cpm", cpm);
-        drawMenu();
-      } else if (M5.BtnB.wasHold()) {
+      else if (M5.BtnA.wasHold()) {
         bright = (bright + 1) % BRIGHT_N;
         prefs.putInt("bright", bright);
         M5.Display.setBrightness(BRIGHT[bright]);
+        drawMenu();
+      } else if (M5.BtnB.wasClicked() && hdr) {
+        cpm += SPEED_STEP;
+        if (cpm > SPEED_MAX) cpm = SPEED_MIN;
+        prefs.putInt("cpm", cpm);
         drawMenu();
       } else if (millis() - idleSince > IDLE_SLEEP_MS) goToSleep();
       break;

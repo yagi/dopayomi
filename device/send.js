@@ -177,6 +177,30 @@
     return { H: H, get: get, list: list };
   }
 
+  // メニューに出す題名の画像（本と同じ書体で、画面の幅に収まる大きさ）
+  function titleImage(title) {
+    var cv = document.createElement('canvas'), ctx = cv.getContext('2d', { willReadFrequently: true });
+    var px = 20, font, w;
+    for (; px >= 12; px -= 2) {
+      font = '700 ' + px + 'px ' + FONTS[view.font];
+      ctx.font = font;
+      w = Math.ceil(ctx.measureText(title).width);
+      if (w <= 228) break;
+    }
+    w = Math.max(1, Math.min(228, w));
+    var H = Math.round(px * 1.3);
+    cv.width = w; cv.height = H;
+    ctx.font = font; ctx.fillStyle = '#fff'; ctx.textBaseline = 'alphabetic';
+    ctx.fillText(title, 0, Math.round(H * 0.82), 228);
+    var a = ctx.getImageData(0, 0, w, H).data, rb = (w + 3) >> 2, out = new Uint8Array(4 + rb * H);
+    out[0] = w & 255; out[1] = w >> 8; out[2] = H & 255; out[3] = H >> 8;
+    for (var y = 0; y < H; y++) for (var x = 0; x < w; x++) {
+      var v = a[(y * w + x) * 4 + 3] >> 6;
+      if (v) out[4 + y * rb + (x >> 2)] |= v << (6 - 2 * (x & 3));
+    }
+    return out;
+  }
+
   function unitParts(t) {
     var lead = (t.match(RE_LEAD) || [''])[0], rest = t.slice(lead.length);
     var trail = (rest.match(RE_TRAIL) || [''])[0];
@@ -207,7 +231,8 @@
     g.list.forEach(function (x) { gData += x.bits.length; });
     var uIdx = 4 * units.length, uData = 0;
     units.forEach(function (u) { uData += 12 + 2 * u.ids.length; });
-    var HDR = 256, total = HDR + gIdx + gData + uIdx + uData;
+    var timg = titleImage(b.title || '');
+    var HDR = 256, total = HDR + gIdx + gData + uIdx + uData + timg.length;
     var buf = new ArrayBuffer(total), dv = new DataView(buf), u8 = new Uint8Array(buf);
     var o = { gi: HDR, gd: HDR + gIdx, ui: HDR + gIdx + gData, ud: HDR + gIdx + gData + uIdx };
     function str(at, s, max) { var e = new TextEncoder().encode(s); u8.set(e.slice(0, max - 1), at); }
@@ -219,6 +244,8 @@
     dv.setUint16(36, Math.round(st.pause * 100), true); dv.setUint16(38, st.cpm, true);
     dv.setUint16(40, rgb565(view.color.fg), true); dv.setUint16(42, rgb565(view.color.bg), true);
     str(56, b.id, 64); str(120, hashText(b.text), 24); str(144, b.title || '', 112);
+    dv.setUint32(44, total - timg.length, true);   // 題名の画像は末尾に置く
+    u8.set(timg, total - timg.length);
     var p = 0;
     g.list.forEach(function (x, i) {
       dv.setUint16(o.gi + 8 * i, x.w, true); dv.setUint32(o.gi + 8 * i + 4, p, true);
