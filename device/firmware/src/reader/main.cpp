@@ -71,6 +71,7 @@ static int bright = BRIGHT_DEFAULT;
 
 enum class Mode { Menu, Playing, Paused, Reverse, Ble };
 static volatile bool bleConnected = false, bleChanged = false;   // Bluetooth の接続（コールバックから変わる）
+static volatile uint32_t bleRxBytes = 0, bleTxOk = 0, bleTxFail = 0;   // 受付画面に出す数（つながらないときの手がかり）
 static Mode mode = Mode::Menu;
 static uint32_t idleSince = 0;
 static uint32_t nextAt = 0;
@@ -306,7 +307,9 @@ static void drawMenu() {
 }
 
 static void drawBle() {
-  if (bleConnected) drawLines("Bluetooth でつながりました", hdr ? hdr->title : "", "正面のボタンで終わる");
+  static char st[48];
+  snprintf(st, sizeof(st), "受 %u  送 %u  失敗 %u", (unsigned)bleRxBytes, (unsigned)bleTxOk, (unsigned)bleTxFail);
+  if (bleConnected) drawLines("Bluetooth でつながりました", hdr ? hdr->title : "", st);
   else drawLines("Bluetooth 受付中", "「端末に送る」ページで", "「Bluetooth でつなぐ」");
 }
 
@@ -433,7 +436,9 @@ struct BleLink : Link {
     String line = String(s) + "\n";
     for (size_t i = 0; i < line.length(); i += 20) {   // 最小の MTU でも通る大きさに分けて通知
       size_t n = min((size_t)20, line.length() - i);
-      for (int k = 0; k < 50 && !bleTx.notify(bleConn, (const uint8_t*)line.c_str() + i, n); k++) delay(4);   // 詰まっていたら少し待つ
+      bool ok = false;
+      for (int k = 0; k < 50 && !(ok = (bool)bleTx.notify(bleConn, (const uint8_t*)line.c_str() + i, n)); k++) delay(4);   // 詰まっていたら少し待つ
+      if (ok) bleTxOk++; else bleTxFail++;
     }
   }
 };
@@ -453,7 +458,7 @@ static void bleStart() {
     rx.onWrite([](BLECharacteristic& c, const BLEConnInfo&) {
       size_t n = 0;
       const uint8_t* v = c.getValue(&n);
-      if (bleRx && v && n) xStreamBufferSend(bleRx, v, n, 0);
+      if (bleRx && v && n) { xStreamBufferSend(bleRx, v, n, 0); bleRxBytes += n; }
     });
     bleTx = svc.createCharacteristic(txId, BLEProperty::Notify, BLEPermission::ReadOpen);   // 通知の購読（CCCD）は自動で付く
     bleServer.start();
@@ -464,6 +469,7 @@ static void bleStart() {
   bleLink.rxLine = "";
   BLE.startAdvertising();
   bleChanged = false;
+  bleRxBytes = bleTxOk = bleTxFail = 0;
   bleActive = true;
   bleSince = millis();
 }
@@ -625,6 +631,11 @@ void loop() {
         if (!bleConnected) { bleStop(); act = &usbLink; toMenu(); break; }   // 切れたら受付も終わる
         bleSince = millis();
         drawBle();
+      }
+      {   // 数が変わったら描き直す（転送中は描かない）
+        static uint32_t shown = 0, lastDraw = 0;
+        uint32_t sum = bleRxBytes + bleTxOk * 7 + bleTxFail * 131;
+        if (bleConnected && sum != shown && millis() - lastDraw > 500) { shown = sum; lastDraw = millis(); drawBle(); }
       }
       if (M5.BtnA.wasClicked() || (!bleConnected && millis() - bleSince > BLE_WAIT_MS)) {
         bleStop();

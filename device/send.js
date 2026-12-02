@@ -406,10 +406,13 @@
     navigator.bluetooth.requestDevice({ filters: [{ services: [BLE_SERVICE] }] }).then(function (d) {
       device = d;
       setStatus('Bluetooth でつないでいます…');
+      log('Bluetooth: 接続中…');
       return d.gatt.connect();
     }).then(function (server) {
+      log('Bluetooth: サービスを探しています…');
       return server.getPrimaryService(BLE_SERVICE);
     }).then(function (svc) {
+      log('Bluetooth: 読み書きの口を探しています…');
       return Promise.all([svc.getCharacteristic(BLE_RX), svc.getCharacteristic(BLE_TX)]);
     }).then(function (c) {
       rx = c[0];
@@ -438,8 +441,11 @@
       };
       device.addEventListener('gattserverdisconnected', function () { if (link === l) { disconnected(); log('Bluetooth の接続が切れました。'); } });
       opened(l, 'Bluetooth ');
-      return tx.startNotifications();
-    }).then(sync).catch(function (e) {
+      log('Bluetooth: 通知を受け取る設定をしています…');
+      return Promise.race([tx.startNotifications(), new Promise(function (_, rej) {
+        setTimeout(function () { rej(new Error('通知の設定が終わりません')); }, 8000);
+      })]);
+    }).then(function () { log('Bluetooth: 端末に問い合わせています…'); }).then(sync).catch(function (e) {
       if (e && e.name === 'NotFoundError') { if (!link) log(''); return; }   // 選ぶ画面を閉じた
       if (device && device.gatt.connected) device.gatt.disconnect();
       if (link) disconnected();
