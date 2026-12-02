@@ -16,9 +16,7 @@
 #include <Preferences.h>
 #include <esp_sleep.h>
 #include <driver/rtc_io.h>
-#include <BLEDevice.h>
-#include <BLEServer.h>
-#include <BLE2902.h>
+#include <BLE.h>   // Arduino コア 4.x の BLE（BLE.begin / 値で持つハンドル / ラムダのコールバック）
 #include <freertos/stream_buffer.h>
 
 #ifndef DPY_BUILD
@@ -420,68 +418,59 @@ static const char* BLE_RX = "8f6d0002-5a1e-4e0b-9c2d-6f3b2a1d0001";   // ブラ�
 static const char* BLE_TX = "8f6d0003-5a1e-4e0b-9c2d-6f3b2a1d0001";   // 端末 → ブラウザ（notify）
 static constexpr uint32_t BLE_WAIT_MS = 120 * 1000;   // つながらないまま待つ時間
 static StreamBufferHandle_t bleRx = nullptr;
-static BLEServer* bleServer = nullptr;
-static BLECharacteristic* bleTx = nullptr;
+static BLEServer bleServer;
+static BLECharacteristic bleTx;
 static bool bleInited = false, bleActive = false;
 static volatile bool bleConnected = false, bleChanged = false;
+static volatile uint16_t bleConn = 0;
 static uint32_t bleSince = 0;
 
 struct BleLink : Link {
   int available() override { return bleRx ? (int)xStreamBufferBytesAvailable(bleRx) : 0; }
   int read(uint8_t* b, size_t n) override { return bleRx ? (int)xStreamBufferReceive(bleRx, b, n, 0) : 0; }
   void send(const char* s) override {
-    if (!bleTx || !bleConnected) return;
+    if (!bleConnected) return;
     String line = String(s) + "\n";
     for (size_t i = 0; i < line.length(); i += 20) {   // 最小の MTU でも通る大きさに分けて通知
       size_t n = min((size_t)20, line.length() - i);
-      bleTx->setValue((uint8_t*)line.c_str() + i, n);
-      bleTx->notify();
-      delay(3);
+      for (int k = 0; k < 50 && !bleTx.notify(bleConn, (const uint8_t*)line.c_str() + i, n); k++) delay(4);   // 詰まっていたら少し待つ
     }
   }
 };
 static BleLink bleLink;
 
-struct BleServerCb : BLEServerCallbacks {
-  void onConnect(BLEServer*) override { bleConnected = true; bleChanged = true; }
-  void onDisconnect(BLEServer*) override { bleConnected = false; bleChanged = true; }
-};
-struct BleRxCb : BLECharacteristicCallbacks {
-  void onWrite(BLECharacteristic* c) override {
-    String v = c->getValue();
-    if (bleRx && v.length()) xStreamBufferSend(bleRx, v.c_str(), v.length(), 0);
-  }
-};
-
 static void bleStart() {
   if (!bleInited) {
     bleRx = xStreamBufferCreate(16384, 1);
-    BLEDevice::init("Dopayomi");
-    BLEDevice::setMTU(517);
-    bleServer = BLEDevice::createServer();
-    bleServer->setCallbacks(new BleServerCb());
-    BLEService* svc = bleServer->createService(BLE_SERVICE);
-    BLECharacteristic* rx = svc->createCharacteristic(BLE_RX, BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);
-    rx->setCallbacks(new BleRxCb());
-    bleTx = svc->createCharacteristic(BLE_TX, BLECharacteristic::PROPERTY_NOTIFY);
-    bleTx->addDescriptor(new BLE2902());
-    svc->start();
-    BLEAdvertising* adv = BLEDevice::getAdvertising();
-    adv->addServiceUUID(BLE_SERVICE);
-    adv->setScanResponse(true);
+    BLE.begin("Dopayomi");
+    BLE.setMTU(517);
+    bleServer = BLE.createServer();
+    bleServer.onConnect([](BLEServer&, const BLEConnInfo& c) { bleConn = c.getHandle(); bleConnected = true; bleChanged = true; });
+    bleServer.onDisconnect([](BLEServer&, const BLEConnInfo&, uint8_t) { bleConnected = false; bleChanged = true; });
+    static const BLEUUID svcId(BLE_SERVICE), rxId(BLE_RX), txId(BLE_TX);
+    BLEService svc = bleServer.createService(svcId);
+    BLECharacteristic rx = svc.createCharacteristic(rxId, BLEProperty::Write | BLEProperty::WriteNR, BLEPermission::WriteOpen);
+    rx.onWrite([](BLECharacteristic& c, const BLEConnInfo&) {
+      size_t n = 0;
+      const uint8_t* v = c.getValue(&n);
+      if (bleRx && v && n) xStreamBufferSend(bleRx, v, n, 0);
+    });
+    bleTx = svc.createCharacteristic(txId, BLEProperty::Notify, BLEPermission::ReadOpen);   // 通知の購読（CCCD）は自動で付く
+    bleServer.start();
+    BLE.getAdvertising().addServiceUUID(svcId);
     bleInited = true;
   }
   xStreamBufferReset(bleRx);
   bleLink.rxLine = "";
-  BLEDevice::startAdvertising();
+  BLE.startAdvertising();
   bleChanged = false;
   bleActive = true;
   bleSince = millis();
 }
 static void bleStop() {
   if (!bleActive) return;
-  BLEDevice::stopAdvertising();
-  if (bleConnected && bleServer) bleServer->disconnect(bleServer->getConnId());
+  BLE.stopAdvertising();
+  if (bleConnected) bleServer.disconnect(bleConn);
   bleActive = false;
 }
 
