@@ -222,11 +222,16 @@
       var p = el.preview, top = curSpan.offsetTop, line = curSpan.offsetHeight;
       if (top < p.scrollTop + line || top > p.scrollTop + p.clientHeight - line * 2) p.scrollTop = Math.max(0, top - p.clientHeight / 3);
     }
-    var rest = 0;
-    for (var i = idx; i < chunks.length; i++) rest += duration(chunks[i], st.cpm, st.pause);
-    var sec = Math.round(rest / 1000);
+    var rest = 0, total = 0;
+    for (var i = 0; i < chunks.length; i++) {
+      var d = duration(chunks[i], st.cpm, st.pause);
+      total += d;
+      if (i >= idx) rest += d;
+    }
+    var sec = Math.round(rest / 1000), h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60);
+    var pct = total ? Math.round(rest / total * 100) : 0;
     el.pos.textContent = chunks.length ? (idx + 1) + ' / ' + chunks.length : '';
-    el.remain.textContent = chunks.length ? '残り ' + (sec >= 60 ? Math.floor(sec / 60) + '分' : '') + (sec % 60) + '秒' : '';
+    el.remain.textContent = chunks.length ? '残り ' + (h ? h + '時間' : '') + (h || m ? m + '分' : '') + (sec % 60) + '秒 (' + pct + '%)' : '';
   }
 
   function tick() {
