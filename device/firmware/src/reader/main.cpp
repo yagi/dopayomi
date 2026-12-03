@@ -18,6 +18,7 @@
 #include <M5Unified.h>
 #include <LittleFS.h>
 #include <esp_sleep.h>
+#include <sys/time.h>
 extern "C" bool tud_mounted(void);     // TinyUSB: PC に認識されているか
 extern "C" bool tud_suspended(void);   // TinyUSB: バスが止まっている（ケーブルを抜いた・PC が眠った）
 // ケーブルを抜いても tud_mounted() は true のまま残るので、バスが動いているか（サスペンドでないか）も見る
@@ -420,9 +421,54 @@ static void drawBle() {
   else drawLines("Bluetooth 受付中", "「端末に送る」ページで", "「Bluetooth でつなぐ」");
 }
 
+// ---------- 電池の記録（/log.bin） ----------
+static void reply(const char* s);
+// 起動・起床・就寝・USB の出入りと、起きている間5分ごとに、電池の電圧と内部時計を残す。送るページの LOG で見る。
+// 内部時計はディープスリープ中も進む（チップが起きる時刻の管理に使っているもので、記録のために余計に動かしてはいない）。
+// 電源ボタンで切ると 0 に戻るので、起動（ev=1）で区切って見る
+enum : uint8_t { EV_BOOT = 1, EV_WAKE, EV_SLEEP, EV_USB_ON, EV_USB_OFF, EV_TICK };
+struct __attribute__((packed)) LogEnt { uint32_t t; uint16_t mv; uint8_t ev, flags; };   // flags: bit0 USB, bit1-2 明るさ
+static constexpr int LOG_N = 256;
+static constexpr uint32_t LOG_TICK_MS = 5 * 60 * 1000;
+static const char* LOG_PATH = "/log.bin";
+struct __attribute__((packed)) LogFile { char magic[4]; uint16_t head, count; LogEnt e[LOG_N]; };
+static LogFile LG;
+static uint32_t lastLogMs = 0;
+static bool lastUsb = false;
+static uint32_t clockSec() { struct timeval tv; gettimeofday(&tv, nullptr); return (uint32_t)tv.tv_sec; }
+static void loadLog() {
+  File f = LittleFS.open(LOG_PATH, "r");
+  bool ok = f && f.read((uint8_t*)&LG, sizeof(LG)) == sizeof(LG) && memcmp(LG.magic, "DPL1", 4) == 0 && LG.head < LOG_N && LG.count <= LOG_N;
+  if (f) f.close();
+  if (!ok) { memset(&LG, 0, sizeof(LG)); memcpy(LG.magic, "DPL1", 4); }
+}
+static void addLog(uint8_t ev, int mv = -1) {
+  LogEnt& e = LG.e[LG.head];
+  e.t = clockSec();
+  e.mv = (uint16_t)(mv >= 0 ? mv : M5.Power.getBatteryVoltage());
+  e.ev = ev;
+  e.flags = (usbActive() ? 1 : 0) | ((bright & 3) << 1);
+  LG.head = (LG.head + 1) % LOG_N;
+  if (LG.count < LOG_N) ++LG.count;
+  File f = LittleFS.open(LOG_PATH, "w");
+  if (f) { f.write((const uint8_t*)&LG, sizeof(LG)); f.close(); }
+  lastLogMs = millis();
+}
+static void cmdLog() {
+  String r = "{\"now\":" + String(clockSec()) + ",\"log\":[";
+  for (int k = 0; k < LG.count; ++k) {
+    const LogEnt& e = LG.e[(LG.head + LOG_N - LG.count + k) % LOG_N];
+    if (k) r += ",";
+    r += "[" + String(e.t) + "," + String(e.mv) + "," + String(e.ev) + "," + String(e.flags) + "]";
+  }
+  r += "]}";
+  reply(r.c_str());
+}
+
 // ---------- 眠る ----------
 static void goToSleep() {
   saveState();
+  addLog(EV_SLEEP);
   M5.Display.setBrightness(0);
   M5.Display.sleep();
   M5.Display.waitDisplay();
@@ -735,6 +781,8 @@ static void pollLink(Link& l) {
     S.s[i].moved = 0;
     reply("OK");
     if (mode == Mode::Ble) { saveState(); drawBle(); } else toMenu();
+  } else if (line == "LOG") {
+    cmdLog();
   } else if (line.startsWith("DEL ")) {
     // DEL <本の ID>: 本を消す。開いている本なら、最後に読んだ別の本を開く
     String id = line.substring(4); id.trim();
@@ -757,6 +805,7 @@ static void pollLink(Link& l) {
 void setup() {
   auto cfg = M5.config();
   M5.begin(cfg);
+  int bootMv = M5.Power.getBatteryVoltage();   // 画面の負荷がかかる前に測る
   usbBegin();
   M5.BtnA.setHoldThresh(HOLD_MS);
   M5.BtnB.setHoldThresh(HOLD_MS);
@@ -769,6 +818,8 @@ void setup() {
   canvas.setColorDepth(16);
   canvas.createSprite(M5.Display.width(), M5.Display.height());
   openBest(S.slot);
+  loadLog();
+  addLog(esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0 ? EV_WAKE : EV_BOOT, bootMv);
 
   reply("DPY hello");   // 起動した印（送り手は読み捨てる）
   if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0 && hdr) {
@@ -786,6 +837,9 @@ void loop() {
   if (bleActive) pollLink(bleLink);
   bool any = M5.BtnA.wasPressed() || M5.BtnB.wasPressed();
   if (any) idleSince = millis();
+  bool usbNow = usbActive();
+  if (usbNow != lastUsb) { lastUsb = usbNow; addLog(usbNow ? EV_USB_ON : EV_USB_OFF); }
+  else if (millis() - lastLogMs > LOG_TICK_MS) addLog(EV_TICK);
 
   switch (mode) {
     case Mode::Menu:

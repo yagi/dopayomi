@@ -89,7 +89,7 @@
   function renderDevice() {
     var box = $('devBox'), ul = $('devList'), list = devBooks();
     box.hidden = !link || !dev;
-    if (box.hidden) return;
+    if (box.hidden) { $('logBox').hidden = true; $('logNote').textContent = ''; return; }
     ul.textContent = '';
     $('devUsage').textContent = list.length + '冊' + (dev.fs ? '・' + kb(dev.fs.used) + '／' + kb(dev.fs.total) + ' 使用' : '');
     if (!list.length) { var e = document.createElement('li'); e.className = 'muted'; e.textContent = '本は入っていません'; ul.appendChild(e); }
@@ -107,6 +107,82 @@
       ul.appendChild(li);
     });
   }
+  // ---- 電池の記録 ----
+  // 端末の LOG: { now, log: [[内部時計の秒, 電圧mV, 種類, flags], …] }。種類 1 起動 2 起床 3 就寝 4 USB つながる 5 USB 切れる 6 定期（5分）
+  var EV = { 1: '起動', 2: '起床', 3: '就寝', 4: 'USB 接続', 5: 'USB 切断', 6: '定期' };
+  function dur(sec) {
+    sec = Math.max(0, Math.round(sec));
+    var h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60);
+    return h ? h + '時間' + m + '分' : m ? m + '分' : sec + '秒';
+  }
+  function showLog() {
+    if (!link) return;
+    command('LOG', 5000).then(function (l) {
+      var r = JSON.parse(l), L = r.log.map(function (e) { return { t: e[0], mv: e[1], ev: e[2], usb: !!(e[3] & 1) }; });
+      $('logBox').hidden = false;
+      $('logNote').textContent = L.length + '件';
+      drawLog(L);
+      tableLog(L);
+    }).catch(function (e) { log('電池の記録を読めませんでした: ' + (e.message || e)); });
+  }
+  // 起動で区切りながら、横軸を通しの時間にならべる
+  function layoutLog(L) {
+    var x = 0, out = [];
+    L.forEach(function (e, i) {
+      var p = L[i - 1], brk = !p || e.ev === 1 || e.t < p.t;
+      if (p) x += brk ? 600 : e.t - p.t;   // 区切りは10分ぶん空ける
+      out.push({ e: e, x: x, brk: brk });
+    });
+    return out;
+  }
+  function drawLog(L) {
+    var svg = $('logChart'), W = 640, H = 220, P = 34, NS = 'http://www.w3.org/2000/svg';
+    svg.textContent = '';
+    if (L.length < 2) return;
+    var pts = layoutLog(L), X = pts[pts.length - 1].x || 1;
+    var mvs = L.map(function (e) { return e.mv; }).filter(function (v) { return v > 0; });
+    var lo = Math.floor((Math.min.apply(null, mvs) - 20) / 50) * 50, hi = Math.ceil((Math.max.apply(null, mvs) + 20) / 50) * 50;
+    function sx(x) { return P + (W - P - 6) * x / X; }
+    function sy(v) { return H - 18 - (H - 26) * (v - lo) / Math.max(1, hi - lo); }
+    function el(n, a) { var e = document.createElementNS(NS, n); for (var k in a) e.setAttribute(k, a[k]); svg.appendChild(e); return e; }
+    // 帯: 眠っていた間（就寝→次）、USB の間
+    pts.forEach(function (p, i) {
+      var q = pts[i + 1];
+      if (!q || q.brk) return;
+      if (p.e.ev === 3) el('rect', { x: sx(p.x), y: 4, width: Math.max(1, sx(q.x) - sx(p.x)), height: H - 22, fill: '#4a2766', opacity: .55 });
+      else if (p.e.usb) el('rect', { x: sx(p.x), y: 4, width: Math.max(1, sx(q.x) - sx(p.x)), height: H - 22, fill: '#22e6ff', opacity: .15 });
+    });
+    for (var v = lo; v <= hi; v += 50) {
+      el('line', { x1: P, x2: W - 6, y1: sy(v), y2: sy(v), stroke: '#4a2766', 'stroke-width': .5 });
+      if ((v - lo) % 100 === 0) { var t = el('text', { x: 2, y: sy(v) + 4, fill: '#b9a6c9', 'font-size': 10 }); t.textContent = (v / 1000).toFixed(2) + 'V'; }
+    }
+    var d = '';
+    pts.forEach(function (p) { if (p.e.mv > 0) d += (p.brk || !d ? 'M' : 'L') + sx(p.x).toFixed(1) + ' ' + sy(p.e.mv).toFixed(1) + ' '; });
+    el('path', { d: d, fill: 'none', stroke: '#ff2e88', 'stroke-width': 1.6, 'vector-effect': 'non-scaling-stroke' });
+    var tt = el('text', { x: W - 6, y: H - 4, fill: '#b9a6c9', 'font-size': 10, 'text-anchor': 'end' }); tt.textContent = '通しで ' + dur(X);
+  }
+  // 区間ごとの表: 眠っていた間と、電池で起きていた間の電圧の変化
+  function tableLog(L) {
+    var tb = $('logTable'), rows = [];
+    for (var i = 1; i < L.length; i++) {
+      var a = L[i - 1], b = L[i];
+      if (b.ev === 1 || b.t < a.t) continue;
+      var kind = a.ev === 3 ? '眠っていた' : a.usb ? 'USB でつながっていた' : '電池で起きていた';
+      var last = rows[rows.length - 1];
+      if (last && last.kind === kind && kind !== '眠っていた' && last.end === a) { last.end = b; continue; }   // 起きている間の定期記録はまとめる
+      rows.push({ kind: kind, start: a, end: b });
+    }
+    tb.textContent = '';
+    var head = tb.insertRow();
+    ['', '長さ', '電圧', '差', '1時間あたり'].forEach(function (h) { var c = document.createElement('th'); c.textContent = h; head.appendChild(c); });
+    rows.slice(-30).reverse().forEach(function (r) {
+      var sec = r.end.t - r.start.t, dmv = r.end.mv - r.start.mv;
+      var tr = tb.insertRow();
+      [r.kind, dur(sec), r.start.mv + ' → ' + r.end.mv + 'mV', (dmv > 0 ? '+' : '') + dmv + 'mV', sec >= 600 ? (dmv * 3600 / sec).toFixed(1) + 'mV' : '—']
+        .forEach(function (v) { tr.insertCell().textContent = v; });
+    });
+  }
+
   function deleteBook(d, name) {
     if (!link) return;
     if (!confirm('端末から「' + name + '」を消しますか？\n書棚の本と、ブラウザ側の読んだ位置はそのまま残ります（端末の方が先まで読んでいた分は、つないだときに書棚へ取り込み済みです）。')) return;
@@ -658,6 +734,7 @@
     // Bluetooth は端末側で受付に入る操作を今は割り当てていないので、ボタンを出さない（実装は残してある）
     if (!navigator.bluetooth || !BLE_ENABLED) $('connectBt').hidden = true;
     $('send').addEventListener('click', sendBook);
+    $('showLog').addEventListener('click', showLog);
     if ('serial' in navigator) navigator.serial.addEventListener('disconnect', function (e) { if (link && link.port === e.target) disconnected(); });
     else log('このブラウザは USB での接続に対応していません。PC の Chrome か Edge で開いてください。');
     refreshPreview(); updateSend();
@@ -666,5 +743,5 @@
   init();
 
   // 検証用（Node やブラウザのコンソールから使う）
-  window.DopayomiDevice = { encodeBook: encodeBook, segmentBook: segmentBook, loadText: loadText, view: view, st: st, books: function () { return books; } };
+  window.DopayomiDevice = { drawLog: drawLog, tableLog: tableLog, encodeBook: encodeBook, segmentBook: segmentBook, loadText: loadText, view: view, st: st, books: function () { return books; } };
 })();
