@@ -74,7 +74,9 @@ static uint16_t palette[4];
 
 // 本ごとの状態。tick は操作のたびに増える数（時計の代わり）
 struct __attribute__((packed)) Slot {
-  uint8_t used, done, pad[2];
+  uint8_t used, done;
+  uint8_t moved;    // 前回ブラウザと同期してから端末で読み進めた（位置が変わった）
+  uint8_t pad;
   uint32_t added;   // 送られた順（切り替えの順番）
   uint32_t read;    // 最後に読んだ（送られた・再生した）順。消すときはこれが古い本から
   uint32_t off;     // 読んだ位置（本文中の文字位置）
@@ -173,8 +175,15 @@ static int clampSpeed(int v) {
   int s = SPEED_MIN + ((v - SPEED_MIN + SPEED_STEP / 2) / SPEED_STEP) * SPEED_STEP;
   return s < SPEED_MIN ? SPEED_MIN : s > SPEED_MAX ? SPEED_MAX : s;
 }
+// 開いている本の位置を状態に写す。端末で動いていたら moved を立てる
+static void syncCur() {
+  if (slot < 0 || !hdr) return;
+  uint32_t off = offsetOf(cur);
+  if (off != S.s[slot].off || (uint8_t)done != S.s[slot].done) S.s[slot].moved = 1;
+  S.s[slot].off = off; S.s[slot].done = done;
+}
 static void saveState() {
-  if (slot >= 0 && hdr) { S.s[slot].off = offsetOf(cur); S.s[slot].done = done; }
+  syncCur();
   S.slot = slot;
   S.bright = bright;
   File f = LittleFS.open(STATE_TMP, "w");
@@ -236,6 +245,7 @@ static bool openSlot(int i) {
   slot = i;
   cur = indexAt(S.s[i].off);
   done = S.s[i].done;
+  S.s[i].off = offsetOf(cur);   // 区切りの頭にそろえる（ここでは動いた扱いにしない）
   if (!S.cpm) cpm = clampSpeed(hdr->cpm);
   setupPalette();
   return true;
@@ -397,17 +407,6 @@ static void drawMenu() {
   snprintf(d, sizeof(d), "%d", (int)M5.Power.getBatteryLevel());
   drawRow(122, {{"明るさ", L, lo}, {b, M, hi}, {"　電池", L, lo}, {d, M, hi}, {"%", L, lo}});
   drawBuild();
-  int n = bookCount();
-  if (n > 1) {   // 左下に「何冊目か / 何冊」（送られた順）
-    int k = 1;
-    for (int i = 0; i < MAX_BOOKS; ++i) if (S.s[i].used && i != slot && (S.s[i].added < S.s[slot].added || (S.s[i].added == S.s[slot].added && i < slot))) ++k;
-    char e[12];
-    snprintf(e, sizeof(e), "%d/%d", k, n);
-    canvas.setFont(&fonts::Font0);
-    canvas.setTextDatum(bottom_left);
-    canvas.setTextColor(palette[1], palette[0]);
-    canvas.drawString(e, 2, canvas.height() - 1);
-  }
   canvas.pushSprite(0, 0);
 }
 
@@ -586,7 +585,7 @@ static String jsonStr(const char* v) {
 }
 // 入っている本をすべて（送られた順）。cur:1 が開いている本
 static void cmdInfo() {
-  if (slot >= 0 && hdr) { S.s[slot].off = offsetOf(cur); S.s[slot].done = done; }
+  syncCur();
   String r = "{\"fw\":" + jsonStr(DPY_BUILD) + ",\"cpm\":" + String(cpm);
   r += ",\"fs\":{\"total\":" + String((uint32_t)LittleFS.totalBytes()) + ",\"used\":" + String((uint32_t)LittleFS.usedBytes()) + "}";
   r += ",\"books\":[";
@@ -601,7 +600,7 @@ static void cmdInfo() {
     if (bf) bf.close();
     r += "{\"id\":" + jsonStr(h.id) + ",\"title\":" + jsonStr(h.title) + ",\"size\":" + String(bsize) +
          ",\"hash\":" + jsonStr(h.hash) + ",\"offset\":" + String(S.s[i].off) +
-         ",\"done\":" + String(S.s[i].done ? 1 : 0) + ",\"units\":" + String(h.unit_count) + ",\"cur\":" + String(i == slot ? 1 : 0) + "}";
+         ",\"done\":" + String(S.s[i].done ? 1 : 0) + ",\"moved\":" + String(S.s[i].moved ? 1 : 0) + ",\"units\":" + String(h.unit_count) + ",\"cur\":" + String(i == slot ? 1 : 0) + "}";
     if (nextByAdded(i) == nextByAdded(-1)) break;   // 一周した
   }
   r += "]}";
@@ -691,8 +690,8 @@ static void pollLink(Link& l) {
       S.s[to].off = 0; S.s[to].done = 0;
       ok = openSlot(to);
       if (ok && keepPos && oldHash == hdr->hash) {   // 同じ本の送り直しなら位置を引き継ぐ（送り手もあとで SEEK で決める）
-        S.s[to].off = keep.off; S.s[to].done = keep.done;
-        cur = indexAt(keep.off); done = keep.done;
+        S.s[to].off = keep.off; S.s[to].done = keep.done; S.s[to].moved = keep.moved;
+        cur = indexAt(keep.off); done = keep.done; S.s[to].off = offsetOf(cur);
       }
     }
     if (ok) {
@@ -704,10 +703,11 @@ static void pollLink(Link& l) {
       saveState();
     }
     if (mode == Mode::Ble) drawBle(); else toMenu();
-  } else if (line == "SEEK" || line.startsWith("SEEK ") || line == "DONE" || line.startsWith("DONE ")) {
-    // SEEK <本文中の位置> [本の ID] / DONE [本の ID]。ID を省くと開いている本
-    bool isSeek = line.startsWith("SEEK");
-    String rest = line.substring(4); rest.trim();
+  } else if (line == "SEEK" || line.startsWith("SEEK ") || line == "DONE" || line.startsWith("DONE ") || line.startsWith("SYNCED ")) {
+    // SEEK <本文中の位置> [本の ID] / DONE [本の ID] / SYNCED <本の ID>。ID を省くと開いている本
+    // どれも「ブラウザと同期済み」として moved を下ろす。SYNCED は位置を変えずに下ろすだけ
+    bool isSeek = line.startsWith("SEEK"), isSynced = line.startsWith("SYNCED");
+    String rest = line.substring(isSynced ? 6 : 4); rest.trim();
     uint32_t off = 0;
     if (isSeek) {
       int sp = rest.indexOf(' ');
@@ -721,11 +721,15 @@ static void pollLink(Link& l) {
       for (int k = 0; k < MAX_BOOKS && i < 0; ++k) { Header h; if (S.s[k].used && readHeader(k, h) && rest == h.id) i = k; }
     }
     if (i < 0) { reply("ERR nobook"); return; }
-    if (i == slot && hdr) {
+    if (isSynced) {
+      if (i == slot) syncCur();
+    } else if (i == slot && hdr) {
       if (isSeek) { cur = indexAt(off); done = false; } else done = true;
+      S.s[i].off = offsetOf(cur); S.s[i].done = done;
     } else {
       if (isSeek) { S.s[i].off = off; S.s[i].done = 0; } else S.s[i].done = 1;
     }
+    S.s[i].moved = 0;
     reply("OK");
     if (mode == Mode::Ble) { saveState(); drawBle(); } else toMenu();
   } else if (line.startsWith("DEL ")) {
