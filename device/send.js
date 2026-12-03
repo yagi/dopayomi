@@ -84,7 +84,43 @@
     });
   }
   function pctText(p) { return !p ? '未読' : p.done ? '読了' : Math.max(1, Math.round((p.pct || 0) * 100)) + '%'; }
+  function kb(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(n / 1024)) + 'KB'; }
+  // 端末に入っている本の一覧（大きさ・位置・消すボタン）
+  function renderDevice() {
+    var box = $('devBox'), ul = $('devList'), list = devBooks();
+    box.hidden = !link || !dev;
+    if (box.hidden) return;
+    ul.textContent = '';
+    var canDel = !!dev.fs;   // 前の版のファームは DEL を知らない
+    $('devUsage').textContent = list.length + '冊' + (dev.fs ? '・' + kb(dev.fs.used) + '／' + kb(dev.fs.total) + ' 使用' : '（大きさはファームを更新すると出ます）');
+    if (!list.length) { var e = document.createElement('li'); e.className = 'muted'; e.textContent = '本は入っていません'; ul.appendChild(e); }
+    list.forEach(function (d) {
+      var b = books.filter(function (x) { return x.id === d.id; })[0];
+      var li = document.createElement('li');
+      var t = document.createElement('span'); t.className = 't';
+      t.textContent = (b ? b.title : d.title || d.id) + (b ? '' : '（書棚にない本）');
+      var st = document.createElement('span'); st.className = 's';
+      var pct = b && b.text ? Math.round((d.offset || 0) * 100 / Math.max(1, b.text.length)) + '%' : '';
+      st.textContent = [d.cur ? '開いている' : '', d.done ? '読了' : pct, d.size ? kb(d.size) : ''].filter(Boolean).join('・');
+      var del = document.createElement('button'); del.className = 'sub'; del.textContent = '消す'; del.disabled = !canDel;
+      del.addEventListener('click', function () { deleteBook(d, t.textContent); });
+      li.appendChild(t); li.appendChild(st); li.appendChild(del);
+      ul.appendChild(li);
+    });
+  }
+  function deleteBook(d, name) {
+    if (!link) return;
+    if (!confirm('端末から「' + name + '」を消しますか？\n書棚の本と、ブラウザ側の読んだ位置はそのまま残ります（端末の方が先まで読んでいた分は、つないだときに書棚へ取り込み済みです）。')) return;
+    command('DEL ' + d.id).then(function (r) {
+      if (r !== 'OK') throw new Error('端末の返事: ' + r);
+      return command('INFO');
+    }).then(function (l) {
+      dev = JSON.parse(l); setStatus(devSummary()); renderShelf();
+      log('端末から「' + name + '」を消しました。');
+    }).catch(function (e) { log('消せませんでした: ' + (e.message || e)); });
+  }
   function renderShelf() {
+    renderDevice();
     var prog = loadProgress(), ul = $('shelf');
     ul.textContent = '';
     books.forEach(function (b) {

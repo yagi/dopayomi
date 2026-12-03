@@ -23,6 +23,11 @@
   #shelf li.sel { background: #3a1557; }
   #shelf .t { flex: 1; }
   #shelf .s { color: #b9a6c9; font-size: .9em; white-space: nowrap; }
+  #devList { list-style: none; padding: 0; margin: 0 0 .4em; }
+  #devList li { display: flex; gap: .8em; align-items: center; padding: .25em .2em; border-bottom: 1px dotted #4a2766; }
+  #devList .t { flex: 1; }
+  #devList .s { color: #b9a6c9; font-size: .9em; white-space: nowrap; }
+  #devList button { padding: .1em .7em; font-size: .88em; }
   .row { display: flex; flex-wrap: wrap; gap: .6em 1.4em; align-items: center; margin: .4em 0; }
   canvas { image-rendering: pixelated; border: 1px solid #4a2766; width: 240px; height: 135px; }
   #log { white-space: pre-wrap; font-size: .88em; color: #b9a6c9; min-height: 1.5em; }
@@ -44,6 +49,10 @@
       <span id="status">つながっていません</span>
     </div>
     <div id="log"></div>
+    <div id="devBox" hidden>
+      <div class="row"><span>端末の本</span><span class="muted" id="devUsage"></span></div>
+      <ul id="devList"></ul>
+    </div>
     <div id="fw" class="muted"></div>
   </div>
 
@@ -75,6 +84,7 @@
   <ul class="muted">
     <li>スリープの前に位置を保存します。USB でつないでいても、10秒そのままなら眠ります。</li>
     <li>端末には送った本を何冊か入れておけます（置き場は約5.4MB、最大8冊）。入りきらないときは、最後に読んだのがいちばん前の本から消えます。同じ本を送り直すと置き換わります。メニューの左下に「何冊目／何冊」が出ます（送った順）。</li>
+    <li>つなぐと、端末に入っている本・それぞれの大きさ・置き場の使用量が上に出ます。「消す」で端末から本を消せます（書棚の本と読んだ位置はそのまま）。</li>
     <li>本・読んだ位置・速度・明るさは、ファームを書き込み直しても残ります。</li>
     <li>メニューには作品名・読み終わるまでの時間と残りの割合・速度・明るさ・電池の残りが出ます。</li>
     <li>速度は、最初は Dopayomi の設定に近い値で始まり、端末で変えたらその速さを覚えます。</li>

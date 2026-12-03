@@ -585,6 +585,7 @@ static void cmdInfo() {
   } else {
     r += ",\"id\":\"\"";
   }
+  r += ",\"fs\":{\"total\":" + String((uint32_t)LittleFS.totalBytes()) + ",\"used\":" + String((uint32_t)LittleFS.usedBytes()) + "}";
   r += ",\"books\":[";
   bool first = true;
   for (int i = nextByAdded(-1), k = 0; i >= 0 && k < MAX_BOOKS; i = nextByAdded(i), ++k) {
@@ -592,7 +593,11 @@ static void cmdInfo() {
     if (!readHeader(i, h)) continue;
     if (!first) r += ",";
     first = false;
-    r += "{\"id\":" + jsonStr(h.id) + ",\"hash\":" + jsonStr(h.hash) + ",\"offset\":" + String(S.s[i].off) +
+    File bf = LittleFS.open(bookPath(i), "r");
+    uint32_t bsize = bf ? (uint32_t)bf.size() : 0;
+    if (bf) bf.close();
+    r += "{\"id\":" + jsonStr(h.id) + ",\"title\":" + jsonStr(h.title) + ",\"size\":" + String(bsize) +
+         ",\"hash\":" + jsonStr(h.hash) + ",\"offset\":" + String(S.s[i].off) +
          ",\"done\":" + String(S.s[i].done ? 1 : 0) + ",\"units\":" + String(h.unit_count) + ",\"cur\":" + String(i == slot ? 1 : 0) + "}";
     if (nextByAdded(i) == nextByAdded(-1)) break;   // 一周した
   }
@@ -720,6 +725,19 @@ static void pollLink(Link& l) {
     }
     reply("OK");
     if (mode == Mode::Ble) { saveState(); drawBle(); } else toMenu();
+  } else if (line.startsWith("DEL ")) {
+    // DEL <本の ID>: 本を消す。開いている本なら、最後に読んだ別の本を開く
+    String id = line.substring(4); id.trim();
+    int i = -1;
+    for (int k = 0; k < MAX_BOOKS && i < 0; ++k) { Header h; if (S.s[k].used && readHeader(k, h) && id == h.id) i = k; }
+    if (i < 0) { reply("ERR nobook"); return; }
+    if (mode != Mode::Menu && mode != Mode::Ble) { saveState(); mode = Mode::Menu; }
+    bool wasOpen = i == slot;
+    removeSlot(i);
+    if (wasOpen) openBest(-1);
+    saveState();
+    reply("OK");
+    if (mode == Mode::Ble) drawBle(); else toMenu();
   } else if (line.length()) {
     reply("ERR unknown");
   }
