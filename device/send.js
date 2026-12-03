@@ -115,12 +115,62 @@
     var h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60);
     return h ? h + '時間' + m + '分' : m ? m + '分' : sec + '秒';
   }
+  // 端末の記録は256件で流れるので、つなぐたびにブラウザ（localStorage）へ溜めていく。
+  // 端末の内部時計は電源を切ると0に戻るので、記録を「区間」（起動から次の起動まで）に分けて持つ。
+  // 区間には、内部時計の0がいつだったか（epoch、ブラウザの時計のミリ秒）を付ける。今続いている区間だけは、
+  // 端末の now とブラウザの時計から求められる。内部時計は数%ずれうるので、epoch は突き合わせにはゆるく使い、
+  // 区間の最初の記録（秒・電圧・種類）が同じなら同じ区間とみなす
+  var BATT_KEY = 'dopayomi-device-battery', BATT_MAX = 20000;
+  function loadBatt() { try { var v = JSON.parse(localStorage.getItem(BATT_KEY) || 'null'); return v && v.segs ? v : { segs: [] }; } catch (e) { return { segs: [] }; } }
+  function saveBatt(v) {
+    var n = 0;
+    for (var i = v.segs.length - 1; i >= 0; i--) { n += v.segs[i].e.length; if (n > BATT_MAX) { v.segs = v.segs.slice(i + 1); break; } }
+    try { localStorage.setItem(BATT_KEY, JSON.stringify(v)); } catch (e) {}
+  }
+  function splitSegs(raw) {   // 端末の記録 [[t,mv,ev,flags],…] を区間に分ける
+    var segs = [];
+    raw.forEach(function (e, i) {
+      var p = raw[i - 1];
+      if (!p || e[2] === 1 || e[0] < p[0]) segs.push([]);
+      segs[segs.length - 1].push(e);
+    });
+    return segs;
+  }
+  function mergeBatt(r) {
+    var B = loadBatt(), segs = splitSegs(r.log), nowMs = Date.now(), added = 0;
+    segs.forEach(function (es, k) {
+      var isLast = k === segs.length - 1;
+      var epoch = isLast ? nowMs - r.now * 1000 : null;
+      var head = es[0].join(',');
+      var m = B.segs.filter(function (sg) { return sg.e.some(function (x) { return x.join(',') === head; }); })[0];
+      if (!m) { m = { epoch: epoch, e: [] }; B.segs.push(m); }
+      if (epoch != null) m.epoch = epoch;
+      var have = {};
+      m.e.forEach(function (x) { have[x.join(',')] = 1; });
+      es.forEach(function (x) { if (!have[x.join(',')]) { m.e.push(x); added++; } });
+      m.e.sort(function (a, b) { return a[0] - b[0]; });
+    });
+    // 時刻のわかる区間は時刻順、わからない区間は前に置く
+    B.segs.sort(function (a, b) { return (a.epoch == null ? -Infinity : a.epoch) - (b.epoch == null ? -Infinity : b.epoch); });
+    saveBatt(B);
+    return added;
+  }
+  function battList() {   // 溜めた記録を、区切りの印つきの一列にする
+    var L = [];
+    loadBatt().segs.forEach(function (sg) {
+      sg.e.forEach(function (x, i) { L.push({ t: x[0], mv: x[1], ev: x[2], usb: !!(x[3] & 1), brk: i === 0, at: sg.epoch != null ? sg.epoch + x[0] * 1000 : null }); });
+    });
+    return L;
+  }
+  function fetchBatt() {
+    return command('LOG', 5000).then(function (l) { return mergeBatt(JSON.parse(l)); });
+  }
   function showLog() {
     if (!link) return;
-    command('LOG', 5000).then(function (l) {
-      var r = JSON.parse(l), L = r.log.map(function (e) { return { t: e[0], mv: e[1], ev: e[2], usb: !!(e[3] & 1) }; });
+    fetchBatt().then(function () {
+      var L = battList();
       $('logBox').hidden = false;
-      $('logNote').textContent = L.length + '件';
+      $('logNote').textContent = 'ブラウザに ' + L.length + '件';
       drawLog(L);
       tableLog(L);
     }).catch(function (e) { log('電池の記録を読めませんでした: ' + (e.message || e)); });
@@ -129,7 +179,7 @@
   function layoutLog(L) {
     var x = 0, out = [];
     L.forEach(function (e, i) {
-      var p = L[i - 1], brk = !p || e.ev === 1 || e.t < p.t;
+      var p = L[i - 1], brk = !p || e.brk || e.ev === 1 || e.t < p.t;
       if (p) x += brk ? 600 : e.t - p.t;   // 区切りは10分ぶん空ける
       out.push({ e: e, x: x, brk: brk });
     });
@@ -166,7 +216,7 @@
     var tb = $('logTable'), rows = [];
     for (var i = 1; i < L.length; i++) {
       var a = L[i - 1], b = L[i];
-      if (b.ev === 1 || b.t < a.t) continue;
+      if (b.brk || b.ev === 1 || b.t < a.t) continue;
       var kind = a.ev === 3 ? '眠っていた' : a.usb ? 'USB でつながっていた' : '電池で起きていた';
       var last = rows[rows.length - 1];
       if (last && last.kind === kind && kind !== '眠っていた' && last.end === a) { last.end = b; continue; }   // 起きている間の定期記録はまとめる
@@ -174,11 +224,13 @@
     }
     tb.textContent = '';
     var head = tb.insertRow();
-    ['', '長さ', '電圧', '差', '1時間あたり'].forEach(function (h) { var c = document.createElement('th'); c.textContent = h; head.appendChild(c); });
+    ['', 'いつ', '長さ', '電圧', '差', '1時間あたり'].forEach(function (h) { var c = document.createElement('th'); c.textContent = h; head.appendChild(c); });
     rows.slice(-30).reverse().forEach(function (r) {
       var sec = r.end.t - r.start.t, dmv = r.end.mv - r.start.mv;
       var tr = tb.insertRow();
-      [r.kind, dur(sec), r.start.mv + ' → ' + r.end.mv + 'mV', (dmv > 0 ? '+' : '') + dmv + 'mV', sec >= 600 ? (dmv * 3600 / sec).toFixed(1) + 'mV' : '—']
+      var at = r.start.at != null ? new Date(r.start.at) : null;
+      var when = at ? (at.getMonth() + 1) + '/' + at.getDate() + ' ' + at.getHours() + ':' + ('0' + at.getMinutes()).slice(-2) : '—';
+      [r.kind, when, dur(sec), r.start.mv + ' → ' + r.end.mv + 'mV', (dmv > 0 ? '+' : '') + dmv + 'mV', sec >= 600 ? (dmv * 3600 / sec).toFixed(1) + 'mV' : '—']
         .forEach(function (v) { tr.insertCell().textContent = v; });
     });
   }
@@ -648,6 +700,8 @@
         if (res.skip.length) m.push('書棚にないので同期しなかった本（位置はどちらも変えていません。上の一覧から消せます）: ' + res.skip.join(''));
         if (!m.length) m.push('読んだ位置は揃っています。');
         log(m.join('\n'));
+      }).then(function () {
+        return fetchBatt().catch(function () {});   // 電池の記録も溜めておく（失敗しても同期には響かせない）
       });
     }).catch(function (e) { log('同期できませんでした: ' + (e.message || e)); });
   }
@@ -743,5 +797,5 @@
   init();
 
   // 検証用（Node やブラウザのコンソールから使う）
-  window.DopayomiDevice = { drawLog: drawLog, tableLog: tableLog, encodeBook: encodeBook, segmentBook: segmentBook, loadText: loadText, view: view, st: st, books: function () { return books; } };
+  window.DopayomiDevice = { drawLog: drawLog, tableLog: tableLog, mergeBatt: mergeBatt, battList: battList, encodeBook: encodeBook, segmentBook: segmentBook, loadText: loadText, view: view, st: st, books: function () { return books; } };
 })();
