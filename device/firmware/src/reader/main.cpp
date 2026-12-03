@@ -18,6 +18,7 @@
 #include <M5Unified.h>
 #include <LittleFS.h>
 #include <esp_sleep.h>
+#include <USB.h>   // tud_mounted()（TinyUSB）
 #include <driver/rtc_io.h>
 #include <BLE.h>   // Arduino コア 4.x の BLE（BLE.begin / 値で持つハンドル / ラムダのコールバック）
 #include <freertos/stream_buffer.h>
@@ -29,7 +30,9 @@
 // ---------- 設定 ----------
 static constexpr gpio_num_t WAKE_PIN = GPIO_NUM_11;   // 正面のボタン
 static constexpr int SCREEN_ROT = 3;                  // 診断で決めた向き
-static constexpr uint32_t IDLE_SLEEP_MS = 10 * 1000;  // メニュー・一時停止中に放置したら眠る
+static constexpr uint32_t IDLE_SLEEP_MS = 10 * 1000;      // メニュー・一時停止中に放置したら眠る
+static constexpr uint32_t IDLE_SLEEP_USB_MS = 60 * 1000;  // PC と USB でつながっている間（充電器だけなら 10 秒のまま）
+static uint32_t idleLimit() { return tud_mounted() ? IDLE_SLEEP_USB_MS : IDLE_SLEEP_MS; }
 static constexpr uint32_t HOLD_MS = 450;              // 長押しとみなす時間
 static constexpr int SPEED_MIN = 600, SPEED_MAX = 2400, SPEED_STEP = 300;
 static const uint8_t BRIGHT[] = {8, 16, 150};         // 明るさ3段階（真っ暗向け・暗めの室内・屋外）
@@ -799,7 +802,7 @@ void loop() {
         toMenu();
         // Bluetooth の受付（bleStart → Mode::Ble）は今は割り当てなし。戻すときはここか別の操作から
         //   bleStart(); if (bleActive) { mode = Mode::Ble; drawBle(); } else toMenu();
-      } else if (millis() - idleSince > IDLE_SLEEP_MS) goToSleep();
+      } else if (millis() - idleSince > idleLimit()) goToSleep();
       break;
 
     case Mode::Ble:   // Bluetooth の受付中は眠らない。正面の短押しか、つながらないまま2分で終わる
@@ -835,7 +838,7 @@ void loop() {
         done = false;
         saveState();
       } else if (M5.BtnB.wasHold()) startReverse();
-      else if (millis() - idleSince > IDLE_SLEEP_MS) goToSleep();
+      else if (millis() - idleSince > idleLimit()) goToSleep();
       break;
 
     case Mode::Reverse:
