@@ -367,6 +367,12 @@ static void drawMenu() {
   char a[16], b[16], c[16], d[16];
   canvas.fillScreen(palette[0]);
   drawTitle(6);
+  {   // 題名の下の進捗バー: 既読（シアン）を上段に左から、未読（ピンク）を下段に右まで。3ドットずつ、間なし
+    const int x0 = 8, x1 = canvas.width() - 8, y = 37, h = 3;
+    int x = done ? x1 : hdr->unit_count > 1 ? x0 + (int)((int64_t)(x1 - x0) * cur / (hdr->unit_count - 1)) : x0;
+    if (x > x0) canvas.fillRect(x0, y, x - x0, h, canvas.color565(0x22, 0xe6, 0xff));
+    if (x1 > x) canvas.fillRect(x, y + h, x1 - x, h, canvas.color565(0xff, 0x2e, 0x88));
+  }
   snprintf(d, sizeof(d), "%d", cpm);
   drawRow(64, {{"速度", L, lo}, {d, M, hi}, {"字/分", L, lo}});
   if (done) {
