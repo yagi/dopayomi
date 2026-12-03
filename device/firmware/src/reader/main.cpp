@@ -776,7 +776,7 @@ void loop() {
       } else if (M5.BtnB.wasHold() && bookCount() > 1) {   // 次の本へ（送られた順に一周）
         saveState();
         int n = nextByAdded(slot);
-        drawLines("読み込み中…");
+        drawLines("本を切り替え中…");
         openBest(n);
         toMenu();
         // Bluetooth の受付（bleStart → Mode::Ble）は今は割り当てなし。戻すときはここか別の操作から
