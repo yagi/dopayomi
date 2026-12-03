@@ -1,5 +1,6 @@
 # Name,   Type, SubType, Offset,   Size
-# 書き込みは USB でしかしないので OTA 用の2面は持たず、アプリに4MBを使う。本を置く領域（spiffs）の位置は以前と同じ
+# 書き込みは USB でしかしないので OTA 用の2面は持たない。アプリは2.5MB（ファームは約1.5MB）、残り約5.4MBを本の置き場（LittleFS）に
+# NVS は焼くたびに消える（merge_bin のすき間埋め）ので reader では使わない。位置・設定は LittleFS に置く
 nvs,      data, nvs,     0x9000,   0x5000
-factory,  app,  factory, 0x10000,  0x400000
-spiffs,   data, spiffs,  0x410000, 0x3F0000
+factory,  app,  factory, 0x10000,  0x280000
+spiffs,   data, spiffs,  0x290000, 0x570000

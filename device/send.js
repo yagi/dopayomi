@@ -94,7 +94,8 @@
       t.textContent = (b.title || '（無題）') + (b.author ? '　' + b.author : '') + (b.kind === 'user' ? '（追加）' : '');
       var s = document.createElement('span'); s.className = 's';
       var marks = [pctText(prog[b.id])];
-      if (dev && dev.id === b.id) marks.push('端末に入っている');
+      var db = devBook(b.id);
+      if (db) marks.push(db.cur ? '端末で開いている' : '端末に入っている');
       s.textContent = marks.join('・');
       li.appendChild(t); li.appendChild(s);
       li.addEventListener('click', function () { select(b); });
@@ -398,6 +399,7 @@
   // ---- Bluetooth（Web Bluetooth） ----
   // 端末側はメニューで側面のボタンを長押しすると受付を始める。UUID は firmware/src/reader/main.cpp と同じ
   // 端末はコア付属の BLEStream（Nordic UART Service）。UUID は NUS の決まりのもの
+  var BLE_ENABLED = false;   // 端末に受付の操作を割り当てたら true に戻す
   var BLE_SERVICE = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
   var BLE_RX = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';   // ページ → 端末（write）
   var BLE_TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';   // 端末 → ページ（notify）
@@ -454,6 +456,14 @@
     });
   }
 
+  // 端末に入っている本の一覧（前の版のファームは開いている1冊だけ返すので、それを1冊の一覧にする）
+  function devBooks() {
+    if (!dev) return [];
+    if (dev.books) return dev.books;
+    return dev.id ? [{ id: dev.id, hash: dev.hash, offset: dev.offset, done: dev.done, units: dev.units, cur: 1 }] : [];
+  }
+  function devBook(id) { return devBooks().filter(function (x) { return x.id === id; })[0] || null; }
+
   // 読んだ位置の同期: 先まで読んでいる方を採る
   function waitInfo(tries) {   // つないだ直後は端末が再起動していることがあるので、返事が来るまで何度か聞く
     return command('INFO', 1000).catch(function (e) {
@@ -461,33 +471,58 @@
       return new Promise(function (r) { setTimeout(r, 500); }).then(function () { return waitInfo(tries - 1); });
     });
   }
+  // 端末の1冊（d）と書棚の位置を合わせる。返り値は 'dev'（書棚を端末に合わせた）/ 'shelf'（端末を書棚に合わせた）/ 'same' / 'skip'
+  function syncOne(b, d) {
+    return loadText(b).then(function () {
+      if (hashText(b.text) !== d.hash) return 'skip';
+      var p = loadProgress()[b.id];
+      var bOff = p && p.hash === d.hash ? (p.done ? Infinity : p.offset || 0) : 0;
+      var dOff = d.done ? Infinity : d.offset;
+      if (dOff > bOff) {
+        saveProgressOf(b.id, { hash: d.hash, offset: d.done ? 0 : d.offset, pct: d.done ? 1 : d.offset / Math.max(1, b.text.length), done: !!d.done });
+        return 'dev';
+      }
+      if (bOff > dOff) {
+        var legacy = !dev.books;   // 前の版のファームは ID を付けたコマンドを知らない（開いている本に効く）
+        var idPart = legacy ? '' : ' ' + b.id;
+        return (p.done ? command('DONE' + idPart) : command('SEEK ' + p.offset + idPart)).then(function (r) {
+          if (r !== 'OK') throw new Error('端末の返事: ' + r);
+          d.offset = p.done ? d.offset : p.offset; d.done = p.done ? 1 : 0;
+          return 'shelf';
+        });
+      }
+      return 'same';
+    });
+  }
+  function devSummary() {
+    var list = devBooks();
+    if (!list.length) return '<b>つながりました</b>（本は入っていません）';
+    var c = list.filter(function (x) { return x.cur; })[0] || list[0];
+    var b = books.filter(function (x) { return x.id === c.id; })[0];
+    var name = b ? '「' + b.title + '」' : '（この書棚にない本）';
+    return '<b>つながりました</b>　' + name + (c.done ? ' 読了' : '') + (list.length > 1 ? '（ほか ' + (list.length - 1) + ' 冊）' : '');
+  }
   function sync() {
     return waitInfo(8).then(function (l) {
       dev = JSON.parse(l);
       $('fw').textContent = dev.fw ? '端末のファーム: ' + dev.fw : '';
-      if (!dev.id) { setStatus('<b>つながりました</b>（本は入っていません）'); log(''); updateSend(); renderShelf(); return; }
-      var b = books.filter(function (x) { return x.id === dev.id; })[0];
-      var name = b ? '「' + b.title + '」' : '（この書棚にない本）';
-      setStatus('<b>つながりました</b>　' + name + ' ' + (dev.done ? '読了' : ''));
-      updateSend(); renderShelf();
-      if (!b) { log('端末の本はこの書棚にないので、位置は同期しませんでした。'); return; }
-      return loadText(b).then(function () {
-        if (hashText(b.text) !== dev.hash) { log('端末の本は、書棚の本と本文が違うので、位置は同期しませんでした。送り直すと揃います。'); return; }
-        var p = loadProgress()[b.id];
-        var bOff = p && p.hash === dev.hash ? (p.done ? Infinity : p.offset || 0) : 0;
-        var dOff = dev.done ? Infinity : dev.offset;
-        if (dOff > bOff) {
-          saveProgressOf(b.id, { hash: dev.hash, offset: dev.done ? 0 : dev.offset, pct: dev.done ? 1 : dev.offset / Math.max(1, b.text.length), done: !!dev.done });
-          renderShelf();
-          log('端末の方が先まで読んでいたので、書棚の位置を端末に合わせました。Dopayomi を開いている場合は、再読み込みすると反映されます。');
-        } else if (bOff > dOff) {
-          return (p.done ? command('DONE') : command('SEEK ' + p.offset)).then(function () {
-            dev.offset = p.done ? dev.offset : p.offset; dev.done = !!p.done;
-            log('書棚の方が先まで読んでいたので、端末の位置を書棚に合わせました。');
-          });
-        } else {
-          log('読んだ位置は揃っています。');
-        }
+      setStatus(devSummary()); log(''); updateSend(); renderShelf();
+      var list = devBooks(), res = { dev: [], shelf: [], same: 0, skip: [] };
+      return list.reduce(function (pr, d) {
+        return pr.then(function () {
+          var b = books.filter(function (x) { return x.id === d.id; })[0];
+          if (!b) { res.skip.push('（この書棚にない本）'); return; }
+          return syncOne(b, d).then(function (r) { if (r === 'same') res.same++; else res[r].push('「' + b.title + '」'); });
+        });
+      }, Promise.resolve()).then(function () {
+        if (!list.length) return;
+        renderShelf();
+        var m = [];
+        if (res.dev.length) m.push('端末の方が先まで読んでいたので、書棚の位置を端末に合わせました: ' + res.dev.join('') + '。Dopayomi を開いている場合は、再読み込みすると反映されます。');
+        if (res.shelf.length) m.push('書棚の方が先まで読んでいたので、端末の位置を書棚に合わせました: ' + res.shelf.join(''));
+        if (res.skip.length) m.push('書棚にないか、本文が違うので同期しなかった本: ' + res.skip.join('') + '（送り直すと揃います）');
+        if (!m.length) m.push('読んだ位置は揃っています。');
+        log(m.join('\n'));
       });
     }).catch(function (e) { log('同期できませんでした: ' + (e.message || e)); });
   }
@@ -500,8 +535,9 @@
     loadText(b).then(function () {
       // 端末に同じ本が入っていて、そちらの方が先まで読んでいたら、送る前に書棚の位置へ取り込む（送り直しで位置を失わないように）
       return command('INFO').then(function (l) {
-        var d = JSON.parse(l), p = loadProgress()[b.id];
-        if (d.id !== b.id || d.hash !== hashText(b.text)) return;
+        dev = JSON.parse(l);
+        var d = devBook(b.id), p = loadProgress()[b.id];
+        if (!d || d.hash !== hashText(b.text)) return;
         var bOff = p && p.hash === d.hash ? (p.done ? Infinity : p.offset || 0) : 0;
         var dOff = d.done ? Infinity : d.offset;
         if (dOff > bOff) saveProgressOf(b.id, { hash: d.hash, offset: d.done ? 0 : d.offset, pct: d.done ? 1 : d.offset / Math.max(1, b.text.length), done: !!d.done });
@@ -509,7 +545,8 @@
     }).then(function () { return segmentBook(b); }).then(function (chunks) {
       bin = encodeBook(b, chunks);
       log('送っています… 0%（' + bin.units + '区切り・' + bin.glyphs + '字種・' + Math.round(bin.bytes.length / 1024) + 'KB）');
-      return command('PUT ' + bin.bytes.length);
+      // 端末は同じ ID の本を置き換え、無ければ足す（入らなければ、最後に読んだのが古い本から消す）
+      return command('PUT ' + bin.bytes.length + ' ' + b.id);
     }).then(function (l) {
       if (l !== 'READY') throw new Error('端末の返事: ' + l);
       var at = 0, BLOCK = 4096;
@@ -529,7 +566,7 @@
       var p = loadProgress()[b.id];   // 書棚で読んだ位置から始める
       if (p && p.hash === hashText(b.text)) return p.done ? command('DONE') : command('SEEK ' + (p.offset || 0));
     }).then(function () {
-      return command('INFO').then(function (l) { dev = JSON.parse(l); setStatus('<b>つながりました</b>　「' + b.title + '」'); renderShelf(); });
+      return command('INFO').then(function (l) { dev = JSON.parse(l); setStatus(devSummary()); renderShelf(); });
     }).then(function () {
       if (link && link.kind === 'ble') {   // 送り終えたら Bluetooth はつないでおく理由がないので切る（端末はメニューに戻る）
         disconnect();
@@ -571,7 +608,8 @@
     });
     $('connect').addEventListener('click', function () { if (link) disconnect(); else connectUsb(); });
     $('connectBt').addEventListener('click', function () { if (link) disconnect(); else connectBle(); });
-    if (!navigator.bluetooth) $('connectBt').hidden = true;
+    // Bluetooth は端末側で受付に入る操作を今は割り当てていないので、ボタンを出さない（実装は残してある）
+    if (!navigator.bluetooth || !BLE_ENABLED) $('connectBt').hidden = true;
     $('send').addEventListener('click', sendBook);
     if ('serial' in navigator) navigator.serial.addEventListener('disconnect', function (e) { if (link && link.port === e.target) disconnected(); });
     else log('このブラウザは USB での接続に対応していません。PC の Chrome か Edge で開いてください。');
