@@ -31,7 +31,7 @@ static constexpr gpio_num_t WAKE_PIN = GPIO_NUM_11;   // 正面のボタン
 static constexpr int SCREEN_ROT = 3;                  // 診断で決めた向き
 static constexpr uint32_t IDLE_SLEEP_MS = 10 * 1000;  // メニュー・一時停止中に放置したら眠る
 static constexpr uint32_t HOLD_MS = 450;              // 長押しとみなす時間
-static constexpr int SPEED_MIN = 900, SPEED_MAX = 1800, SPEED_STEP = 150;
+static constexpr int SPEED_MIN = 600, SPEED_MAX = 2400, SPEED_STEP = 300;
 static const uint8_t BRIGHT[] = {8, 16, 150};         // 明るさ3段階（真っ暗向け・暗めの室内・屋外）
 static constexpr int BRIGHT_N = sizeof(BRIGHT) / sizeof(BRIGHT[0]);
 static constexpr int BRIGHT_DEFAULT = 1;
