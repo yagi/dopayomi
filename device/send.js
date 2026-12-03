@@ -65,7 +65,11 @@
       });
     });
   }
+  var shelfReady = Promise.resolve();
   function loadShelf() {
+    return shelfReady = loadShelfNow();
+  }
+  function loadShelfNow() {
     var bundled = fetch('../books/index.json').then(function (r) { return r.ok ? r.json() : []; }).catch(function () { return []; });
     return Promise.all([bundled, userBooks()]).then(function (r) {
       books = r[1].map(function (b) { return { id: b.id, title: b.title, author: b.author, kind: 'user', text: b.text, ruby: b.ruby || [] }; })
@@ -544,11 +548,11 @@
     if (!list.length) return '<b>つながりました</b>（本は入っていません）';
     var c = list.filter(function (x) { return x.cur; })[0] || list[0];
     var b = books.filter(function (x) { return x.id === c.id; })[0];
-    var name = b ? '「' + b.title + '」' : '（この書棚にない本）';
+    var name = '「' + (b ? b.title : c.title || c.id) + '」' + (b ? '' : '（書棚にない本）');
     return '<b>つながりました</b>　' + name + (c.done ? ' 読了' : '') + (list.length > 1 ? '（ほか ' + (list.length - 1) + ' 冊）' : '');
   }
   function sync() {
-    return waitInfo(8).then(function (l) {
+    return shelfReady.then(function () { return waitInfo(8); }).then(function (l) {
       dev = JSON.parse(l);
       $('fw').textContent = dev.fw ? '端末のファーム: ' + dev.fw : '';
       setStatus(devSummary()); log(''); updateSend(); renderShelf();
@@ -556,8 +560,12 @@
       return list.reduce(function (pr, d) {
         return pr.then(function () {
           var b = books.filter(function (x) { return x.id === d.id; })[0];
-          if (!b) { res.skip.push('（この書棚にない本）'); return; }
-          return syncOne(b, d).then(function (r) { if (r === 'same') res.same++; else res[r].push('「' + b.title + '」'); });
+          if (!b) { res.skip.push('「' + (d.title || d.id) + '」（書棚にない。ID ' + d.id + '）'); return; }
+          return syncOne(b, d).then(function (r) {
+            if (r === 'same') res.same++;
+            else if (r === 'skip') res.skip.push('「' + b.title + '」（本文が送ったときと違う）');
+            else res[r].push('「' + b.title + '」');
+          });
         });
       }, Promise.resolve()).then(function () {
         if (!list.length) return;
@@ -565,7 +573,7 @@
         var m = [];
         if (res.dev.length) m.push('端末で読み進めていたので、書棚の位置を端末に合わせました: ' + res.dev.join('') + '。Dopayomi を開いている場合は、再読み込みすると反映されます。');
         if (res.shelf.length) m.push('ブラウザで位置が変わっていたので、端末の位置を書棚に合わせました: ' + res.shelf.join(''));
-        if (res.skip.length) m.push('書棚にないか、本文が違うので同期しなかった本: ' + res.skip.join('') + '（送り直すと揃います）');
+        if (res.skip.length) m.push('同期しなかった本（位置はどちらも変えていません）: ' + res.skip.join('') + '。書棚にあるなら送り直すと揃います。');
         if (!m.length) m.push('読んだ位置は揃っています。');
         log(m.join('\n'));
       });
