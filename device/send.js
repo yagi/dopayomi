@@ -91,8 +91,7 @@
     box.hidden = !link || !dev;
     if (box.hidden) return;
     ul.textContent = '';
-    var canDel = !!dev.fs;   // 前の版のファームは DEL を知らない
-    $('devUsage').textContent = list.length + '冊' + (dev.fs ? '・' + kb(dev.fs.used) + '／' + kb(dev.fs.total) + ' 使用' : '（大きさはファームを更新すると出ます）');
+    $('devUsage').textContent = list.length + '冊' + (dev.fs ? '・' + kb(dev.fs.used) + '／' + kb(dev.fs.total) + ' 使用' : '');
     if (!list.length) { var e = document.createElement('li'); e.className = 'muted'; e.textContent = '本は入っていません'; ul.appendChild(e); }
     list.forEach(function (d) {
       var b = books.filter(function (x) { return x.id === d.id; })[0];
@@ -102,7 +101,7 @@
       var st = document.createElement('span'); st.className = 's';
       var pct = b && b.text ? Math.round((d.offset || 0) * 100 / Math.max(1, b.text.length)) + '%' : '';
       st.textContent = [d.cur ? '開いている' : '', d.done ? '読了' : pct, d.size ? kb(d.size) : ''].filter(Boolean).join('・');
-      var del = document.createElement('button'); del.className = 'sub'; del.textContent = '消す'; del.disabled = !canDel;
+      var del = document.createElement('button'); del.className = 'sub'; del.textContent = '消す';
       del.addEventListener('click', function () { deleteBook(d, t.textContent); });
       li.appendChild(t); li.appendChild(st); li.appendChild(del);
       ul.appendChild(li);
@@ -492,12 +491,7 @@
     });
   }
 
-  // 端末に入っている本の一覧（前の版のファームは開いている1冊だけ返すので、それを1冊の一覧にする）
-  function devBooks() {
-    if (!dev) return [];
-    if (dev.books) return dev.books;
-    return dev.id ? [{ id: dev.id, hash: dev.hash, offset: dev.offset, done: dev.done, units: dev.units, cur: 1 }] : [];
-  }
+  function devBooks() { return dev && dev.books || []; }   // 端末に入っている本（送られた順）
   function devBook(id) { return devBooks().filter(function (x) { return x.id === id; })[0] || null; }
 
   // 読んだ位置の同期: 先まで読んでいる方を採る
@@ -519,8 +513,7 @@
         return 'dev';
       }
       if (bOff > dOff) {
-        var legacy = !dev.books;   // 前の版のファームは ID を付けたコマンドを知らない（開いている本に効く）
-        var idPart = legacy ? '' : ' ' + b.id;
+        var idPart = ' ' + b.id;
         return (p.done ? command('DONE' + idPart) : command('SEEK ' + p.offset + idPart)).then(function (r) {
           if (r !== 'OK') throw new Error('端末の返事: ' + r);
           d.offset = p.done ? d.offset : p.offset; d.done = p.done ? 1 : 0;

@@ -575,16 +575,10 @@ static String jsonStr(const char* v) {
   t.replace("\\", "\\\\"); t.replace("\"", "\\\"");
   return "\"" + t + "\"";
 }
-// 入っている本をすべて（送られた順）と、開いている本。開いている本の値は上の階層にも置く（前の版のページ向け）
+// 入っている本をすべて（送られた順）。cur:1 が開いている本
 static void cmdInfo() {
   if (slot >= 0 && hdr) { S.s[slot].off = offsetOf(cur); S.s[slot].done = done; }
   String r = "{\"fw\":" + jsonStr(DPY_BUILD) + ",\"cpm\":" + String(cpm);
-  if (slot >= 0 && hdr) {
-    r += ",\"id\":" + jsonStr(hdr->id) + ",\"hash\":" + jsonStr(hdr->hash) + ",\"offset\":" + String(S.s[slot].off) +
-         ",\"done\":" + String(done ? 1 : 0) + ",\"units\":" + String(hdr->unit_count);
-  } else {
-    r += ",\"id\":\"\"";
-  }
   r += ",\"fs\":{\"total\":" + String((uint32_t)LittleFS.totalBytes()) + ",\"used\":" + String((uint32_t)LittleFS.usedBytes()) + "}";
   r += ",\"books\":[";
   bool first = true;
