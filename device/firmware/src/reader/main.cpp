@@ -18,7 +18,7 @@
 #include <M5Unified.h>
 #include <LittleFS.h>
 #include <esp_sleep.h>
-#include <USB.h>   // tud_mounted()（TinyUSB）
+extern "C" bool tud_mounted(void);   // TinyUSB: PC に認識されているか
 #include <driver/rtc_io.h>
 #include <BLE.h>   // Arduino コア 4.x の BLE（BLE.begin / 値で持つハンドル / ラムダのコールバック）
 #include <freertos/stream_buffer.h>
