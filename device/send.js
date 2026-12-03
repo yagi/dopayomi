@@ -16,11 +16,6 @@
     var all = loadProgress(); all[id] = p;
     try { localStorage.setItem(PROG_KEY, JSON.stringify(all)); } catch (e) {}
   }
-  function hashText(s) {   // 本体の hashText() と同じ（FNV-1a 32bit）
-    var x = 0x811c9dc5;
-    for (var i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 0x01000193) >>> 0; }
-    return s.length + ':' + x.toString(16);
-  }
   function assignStarts(chunks, text) {   // 本体の assignStarts() と同じ
     var p = 0;
     chunks.forEach(function (c) {
@@ -72,8 +67,9 @@
   function loadShelfNow() {
     var bundled = fetch('../books/index.json').then(function (r) { return r.ok ? r.json() : []; }).catch(function () { return []; });
     return Promise.all([bundled, userBooks()]).then(function (r) {
-      books = r[1].map(function (b) { return { id: b.id, title: b.title, author: b.author, kind: 'user', text: b.text, ruby: b.ruby || [] }; })
-        .concat(r[0].map(function (b) { return { id: b.id, title: b.title, author: b.author, kind: 'aozora' }; }));
+      // rev は本文の版（自分で追加した本は本体で本文を直すたびに1増える。同梱の本は0）
+      books = r[1].map(function (b) { return { id: b.id, title: b.title, author: b.author, kind: 'user', rev: b.rev || 0, text: b.text, ruby: b.ruby || [] }; })
+        .concat(r[0].map(function (b) { return { id: b.id, title: b.title, author: b.author, kind: 'aozora', rev: 0 }; }));
       renderShelf();
     });
   }
@@ -283,7 +279,7 @@
     dv.setUint32(32, b.text.length, true);
     dv.setUint16(36, Math.round(st.pause * 100), true); dv.setUint16(38, st.cpm, true);
     dv.setUint16(40, rgb565(view.color.fg), true); dv.setUint16(42, rgb565(view.color.bg), true);
-    str(56, b.id, 64); str(120, hashText(b.text), 24); str(144, b.title || '', 112);
+    str(56, b.id, 64); str(120, String(b.rev || 0), 24); str(144, b.title || '', 112);
     dv.setUint32(44, total - timg.length, true);   // 題名の画像は末尾に置く
     u8.set(timg, total - timg.length);
     var p = 0;
@@ -509,23 +505,23 @@
   var SYNCED_KEY = 'dopayomi-device-synced';
   function loadSynced() { try { return JSON.parse(localStorage.getItem(SYNCED_KEY) || '{}') || {}; } catch (e) { return {}; } }
   function saveSynced(id, v) { var all = loadSynced(); all[id] = v; try { localStorage.setItem(SYNCED_KEY, JSON.stringify(all)); } catch (e) {} }
-  function shelfPos(id, hash) {
+  function shelfPos(id) {   // 本文の版が違っても文字位置はそのまま使う
     var p = loadProgress()[id];
-    return p && p.hash === hash ? { offset: p.offset || 0, done: !!p.done } : { offset: 0, done: false };
+    return p ? { offset: p.offset || 0, done: !!p.done } : { offset: 0, done: false };
   }
   // 端末の1冊（d）と書棚の位置を合わせる。前回の同期から動いた方に合わせ、両方動いていたらブラウザを採る
   // （端末には位置を選ぶ操作がないので、ブラウザで動かしたのは意図したものとみなす）。
-  // 前回の記録がない本は端末に合わせる。返り値は 'dev'（書棚を端末に合わせた）/ 'shelf'（端末を書棚に合わせた）/ 'same' / 'skip'
+  // 前回の記録がない本は端末に合わせる。返り値は 'dev'（書棚を端末に合わせた）/ 'shelf'（端末を書棚に合わせた）/ 'same'。
+  // 本文の版が端末と違っても（本体で本文を直した）位置は文字位置のまま合わせ、b.edited を立てる
   function syncOne(b, d) {
     return loadText(b).then(function () {
-      if (hashText(b.text) !== d.hash) return 'skip';
-      var sh = shelfPos(b.id, d.hash), last = loadSynced()[b.id];
-      if (last && last.hash !== d.hash) last = null;
+      b.edited = String(b.rev || 0) !== String(d.rev);
+      var sh = shelfPos(b.id), last = loadSynced()[b.id];
       var brMoved = !!last && (sh.offset !== last.offset || sh.done !== !!last.done);
       var devMoved = !last || !!d.moved;
       var dv = { offset: d.offset, done: !!d.done };
       var same = dv.done === sh.done && (dv.done || dv.offset === sh.offset);
-      var mark = function (pos) { saveSynced(b.id, { hash: d.hash, offset: pos.offset, done: pos.done }); };
+      var mark = function (pos) { saveSynced(b.id, { offset: pos.offset, done: pos.done }); };
       if (brMoved) {
         if (same) return command('SYNCED ' + b.id).then(function () { mark(sh); return 'same'; });
         return (sh.done ? command('DONE ' + b.id) : command('SEEK ' + sh.offset + ' ' + b.id)).then(function (r) {
@@ -536,8 +532,8 @@
         });
       }
       if (devMoved && !same) {
-        saveProgressOf(b.id, { hash: d.hash, offset: dv.done ? 0 : dv.offset, pct: dv.done ? 1 : dv.offset / Math.max(1, b.text.length), done: dv.done });
-        var got = shelfPos(b.id, d.hash);
+        saveProgressOf(b.id, { rev: b.rev || 0, offset: dv.done ? 0 : dv.offset, pct: dv.done ? 1 : dv.offset / Math.max(1, b.text.length), done: dv.done });
+        var got = shelfPos(b.id);
         return command('SYNCED ' + b.id).then(function () { d.moved = 0; mark(got); return 'dev'; });
       }
       return (d.moved ? command('SYNCED ' + b.id) : Promise.resolve()).then(function () { d.moved = 0; mark(sh); return 'same'; });
@@ -556,15 +552,14 @@
       dev = JSON.parse(l);
       $('fw').textContent = dev.fw ? '端末のファーム: ' + dev.fw : '';
       setStatus(devSummary()); log(''); updateSend(); renderShelf();
-      var list = devBooks(), res = { dev: [], shelf: [], same: 0, skip: [] };
+      var list = devBooks(), res = { dev: [], shelf: [], same: 0, skip: [], edited: [] };
       return list.reduce(function (pr, d) {
         return pr.then(function () {
           var b = books.filter(function (x) { return x.id === d.id; })[0];
           if (!b) { res.skip.push('「' + (d.title || d.id) + '」（書棚にない。ID ' + d.id + '）'); return; }
           return syncOne(b, d).then(function (r) {
-            if (r === 'same') res.same++;
-            else if (r === 'skip') res.skip.push('「' + b.title + '」（本文が送ったときと違う）');
-            else res[r].push('「' + b.title + '」');
+            if (r === 'same') res.same++; else res[r].push('「' + b.title + '」');
+            if (b.edited) res.edited.push('「' + b.title + '」');
           });
         });
       }, Promise.resolve()).then(function () {
@@ -573,7 +568,8 @@
         var m = [];
         if (res.dev.length) m.push('端末で読み進めていたので、書棚の位置を端末に合わせました: ' + res.dev.join('') + '。Dopayomi を開いている場合は、再読み込みすると反映されます。');
         if (res.shelf.length) m.push('ブラウザで位置が変わっていたので、端末の位置を書棚に合わせました: ' + res.shelf.join(''));
-        if (res.skip.length) m.push('同期しなかった本（位置はどちらも変えていません）: ' + res.skip.join('') + '。書棚にあるなら送り直すと揃います。');
+        if (res.edited.length) m.push('本文が直されています（位置は文字位置で合わせました。送り直すと本文も揃います）: ' + res.edited.join(''));
+        if (res.skip.length) m.push('書棚にないので同期しなかった本（位置はどちらも変えていません。上の一覧から消せます）: ' + res.skip.join(''));
         if (!m.length) m.push('読んだ位置は揃っています。');
         log(m.join('\n'));
       });
@@ -613,8 +609,8 @@
       return next();
     }).then(function (l) {
       if (l !== 'OK') throw new Error('端末の返事: ' + l);
-      var h = hashText(b.text), sh = shelfPos(b.id, h);   // 書棚で読んだ位置から始め、同期済みとして記録する
-      saveSynced(b.id, { hash: h, offset: sh.offset, done: sh.done });
+      var sh = shelfPos(b.id);   // 書棚で読んだ位置から始め、同期済みとして記録する
+      saveSynced(b.id, { offset: sh.offset, done: sh.done });
       return sh.done ? command('DONE ' + b.id) : command('SEEK ' + sh.offset + ' ' + b.id);
     }).then(function () {
       return command('INFO').then(function (l) { dev = JSON.parse(l); setStatus(devSummary()); renderShelf(); });

@@ -58,7 +58,7 @@ struct __attribute__((packed)) Header {
   uint32_t title_img_off;   // 題名の画像（u16 幅, u16 高さ, 2bpp）。0 なら無し
   char reserved[8];
   char id[64];
-  char hash[24];
+  char rev[24];     // 本文の版（文字列）
   char title[112];
 };
 static_assert(sizeof(Header) == 256, "header size");
@@ -197,7 +197,7 @@ static bool readHeader(int i, Header& h) {
   if (!f) return false;
   bool ok = f.read((uint8_t*)&h, sizeof(h)) == sizeof(h) && memcmp(h.magic, "DPY1", 4) == 0;
   f.close();
-  h.id[sizeof(h.id) - 1] = 0; h.hash[sizeof(h.hash) - 1] = 0; h.title[sizeof(h.title) - 1] = 0;
+  h.id[sizeof(h.id) - 1] = 0; h.rev[sizeof(h.rev) - 1] = 0; h.title[sizeof(h.title) - 1] = 0;
   return ok;
 }
 static void loadState() {
@@ -599,7 +599,7 @@ static void cmdInfo() {
     uint32_t bsize = bf ? (uint32_t)bf.size() : 0;
     if (bf) bf.close();
     r += "{\"id\":" + jsonStr(h.id) + ",\"title\":" + jsonStr(h.title) + ",\"size\":" + String(bsize) +
-         ",\"hash\":" + jsonStr(h.hash) + ",\"offset\":" + String(S.s[i].off) +
+         ",\"rev\":" + jsonStr(h.rev) + ",\"offset\":" + String(S.s[i].off) +
          ",\"done\":" + String(S.s[i].done ? 1 : 0) + ",\"moved\":" + String(S.s[i].moved ? 1 : 0) + ",\"units\":" + String(h.unit_count) + ",\"cur\":" + String(i == slot ? 1 : 0) + "}";
     if (nextByAdded(i) == nextByAdded(-1)) break;   // 一周した
   }
@@ -654,11 +654,11 @@ static void pollLink(Link& l) {
     if (size < sizeof(Header) || size + FS_MARGIN > LittleFS.totalBytes()) { reply("ERR size"); return; }
     if (mode != Mode::Menu && mode != Mode::Ble) { saveState(); mode = Mode::Menu; }
     int same = -1;
-    String oldHash;
+    String oldRev;
     if (id.length())
       for (int i = 0; i < MAX_BOOKS; ++i) {
         Header h;
-        if (S.s[i].used && readHeader(i, h) && id == h.id) { same = i; oldHash = h.hash; break; }
+        if (S.s[i].used && readHeader(i, h) && id == h.id) { same = i; oldRev = h.rev; break; }
       }
     auto lru = [&](int except) {
       int best = -1;
@@ -689,7 +689,7 @@ static void pollLink(Link& l) {
       S.s[to].added = S.s[to].read = ++S.tick;
       S.s[to].off = 0; S.s[to].done = 0;
       ok = openSlot(to);
-      if (ok && keepPos && oldHash == hdr->hash) {   // 同じ本の送り直しなら位置を引き継ぐ（送り手もあとで SEEK で決める）
+      if (ok && keepPos && oldRev == hdr->rev) {   // 同じ本の送り直しなら位置を引き継ぐ（送り手もあとで SEEK で決める）
         S.s[to].off = keep.off; S.s[to].done = keep.done; S.s[to].moved = keep.moved;
         cur = indexAt(keep.off); done = keep.done; S.s[to].off = offsetOf(cur);
       }

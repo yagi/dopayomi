@@ -650,6 +650,7 @@ textarea[readonly] { color: var(--muted); }
           <input type="text" id="editAuthor" placeholder="著者（なくても可）" autocomplete="off" aria-label="読んでいる本の著者">
         </div>
         <textarea id="text" spellcheck="false" aria-label="読んでいる本の本文"></textarea>
+        <button id="editText" type="button" hidden>本文を直す</button>
         <p class="hint" id="textNote"></p>
       </details>
       <div class="row">
@@ -731,11 +732,6 @@ textarea[readonly] { color: var(--muted); }
 
   // ---- 読んだ位置の記憶 ----
   // 位置は「本文の何文字目か」で持つ。区切りの番号は設定で変わるため使わない
-  function hashText(s) {   // FNV-1a 32bit。本文が同じかどうかの照合だけに使う
-    var x = 0x811c9dc5;
-    for (var i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 0x01000193) >>> 0; }
-    return s.length + ':' + x.toString(16);
-  }
   function assignStarts() {   // 各区切りが本文の何文字目から始まるかを求める（区切りは空白・改行を除いて本文と同じ順に並ぶ）
     var text = cur.text, p = 0;
     chunks.forEach(function (c) {
@@ -756,28 +752,29 @@ textarea[readonly] { color: var(--muted); }
     while (i > 0 && !/[。．！？!?…]/.test(chunks[i - 1].t.slice(-2)) && !chunks[i - 1].para) i--;
     return i;
   }
-  // 本ごとの読んだ位置: { 本のid: { hash, offset, pct, done } }。本文が保存時と違えば冒頭から
+  // 本ごとの読んだ位置: { 本のid: { rev, offset, pct, done } }。rev は本文の版（自分で追加した本は本文を直すたびに1増える。ほかは0）。
+  // 版が違っても位置（文字位置）はそのまま使う。以前の記録（hash を持つもの）は版0とみなす
   var PROG_KEY = 'dopayomi-progress';
   var progress = {};
   try { progress = JSON.parse(localStorage.getItem(PROG_KEY) || '{}') || {}; } catch (e) {}
   try {   // 書棚ができる前の読んだ位置を引き継ぐ
     var oldPos = JSON.parse(localStorage.getItem('rsvp-ja-pos') || 'null');
-    if (oldPos && legacyText) progress.legacy = { hash: oldPos.hash, offset: oldPos.offset, pct: 0 };
+    if (oldPos && legacyText) progress.legacy = { rev: 0, offset: oldPos.offset, pct: 0 };
     localStorage.removeItem('rsvp-ja-pos');
   } catch (e) {}
   function saveProgress() { try { localStorage.setItem(PROG_KEY, JSON.stringify(progress)); } catch (e) {} }
   function savePos() {
     if (!chunks.length) return;
-    progress[cur.id] = { hash: hashText(cur.text), offset: chunks[idx].start, pct: chunks.length > 1 ? idx / (chunks.length - 1) : 0 };
+    progress[cur.id] = { rev: cur.rev || 0, offset: chunks[idx].start, pct: chunks.length > 1 ? idx / (chunks.length - 1) : 0 };
     saveProgress(); renderShelf();
   }
   function markDone() {   // 読み終えたら、次は冒頭から始める
-    progress[cur.id] = { hash: hashText(cur.text), offset: 0, pct: 1, done: true };
+    progress[cur.id] = { rev: cur.rev || 0, offset: 0, pct: 1, done: true };
     saveProgress(); renderShelf();
   }
   function restorePos() {
     var p = progress[cur.id];
-    if (!p || p.done || p.hash !== hashText(cur.text)) return;
+    if (!p || p.done) return;
     idx = sentenceStartOf(indexAt(p.offset));
     show();
   }
@@ -1056,7 +1053,7 @@ textarea[readonly] { color: var(--muted); }
       } catch (e) { res(null); }
     });
   }
-  function userBookRecord(b) { return { id: b.id, title: b.title, author: b.author, text: b.text, ruby: b.ruby || [], colophon: b.colophon || '', added: b.added }; }
+  function userBookRecord(b) { return { id: b.id, title: b.title, author: b.author, rev: b.rev || 0, text: b.text, ruby: b.ruby || [], colophon: b.colophon || '', added: b.added }; }
 
   function fmtChars(n) { return n.toLocaleString('ja-JP') + '字'; }
   function renderShelf() {
@@ -1108,7 +1105,7 @@ textarea[readonly] { color: var(--muted); }
   function openBook(id, fromUser, at) {
     var b = books.filter(function (x) { return x.id === id; })[0] || books[0];
     if (playing) setPlaying(false); else if (cur.id !== b.id && chunks.length) savePos();
-    cur = { id: b.id, aid: b.aid || '', title: b.title, author: b.author, kind: b.kind, text: '', ruby: [], loading: true };
+    cur = { id: b.id, aid: b.aid || '', title: b.title, author: b.author, kind: b.kind, rev: b.rev || 0, text: '', ruby: [], loading: true };
     $('share').hidden = !b.aid;
     st.book = b.id; save();
     chunks = []; rebuild(false); renderShelf();
@@ -1195,11 +1192,12 @@ textarea[readonly] { color: var(--muted); }
 
   function showText(b) {
     el.text.value = cur.text;
-    el.text.readOnly = b.kind !== 'user';
+    setTextEditing(false);
+    $('editText').hidden = b.kind !== 'user';
     $('bookMeta').hidden = b.kind !== 'user';   // 自分で追加した本だけ、題名と著者も直せる
     $('editTitle').value = b.kind === 'user' ? b.title || '' : '';
     $('editAuthor').value = b.kind === 'user' ? b.author || '' : '';
-    $('textNote').textContent = b.kind === 'user' ? '題名・著者・本文は書き換えると保存されます。本文が変わると読んだ位置は冒頭に戻ります。'
+    $('textNote').textContent = b.kind === 'user' ? '題名・著者は書き換えると保存されます。本文は「本文を直す」を押してから直せます（読んだ位置はそのまま）。'
       : b.kind === 'aozora' ? ''
       : 'サンプルは書き換えられません。';
     if (b.kind === 'aozora' && b.card) {
@@ -1207,13 +1205,25 @@ textarea[readonly] { color: var(--muted); }
       $('textNote').appendChild(a);
     }
   }
+  // 本文はふだん読み取り専用。「本文を直す」を押している間だけ書き換えられ、そのあいだに書き換えたら版を1つ上げる
+  var textEditing = false, textEdited = false;
+  function setTextEditing(on) {
+    textEditing = on && cur.kind === 'user'; textEdited = false;
+    el.text.readOnly = !textEditing;
+    $('editText').textContent = textEditing ? '直し終える' : '本文を直す';
+  }
+  $('editText').addEventListener('click', function () {
+    setTextEditing(!textEditing);
+    if (textEditing) el.text.focus();
+  });
   var editTimer = null;
   el.text.addEventListener('input', function () {
-    if (cur.kind !== 'user') return;
+    if (cur.kind !== 'user' || !textEditing) return;
     cur.text = el.text.value; cur.ruby = [];   // 書き換えるとルビの位置が合わなくなるので外す
     setPlaying(false); clearTimeout(rebuildTimer); rebuildTimer = setTimeout(function () { rebuild(false); }, 300);
     var b = books.filter(function (x) { return x.id === cur.id; })[0];
     if (b) {
+      if (!textEdited) { textEdited = true; b.rev = cur.rev = (b.rev || 0) + 1; }
       b.text = cur.text; b.ruby = []; b.chars = cur.text.replace(/\s/g, '').length;
       clearTimeout(editTimer);
       editTimer = setTimeout(function () { dbReq('readwrite', function (s) { return s.put(userBookRecord(b)); }); renderShelf(); }, 500);
@@ -1235,7 +1245,7 @@ textarea[readonly] { color: var(--muted); }
   $('editAuthor').addEventListener('input', editMeta);
 
   function addBook(title, author, text, colophon, ruby) {
-    var b = { id: 'u' + Date.now().toString(36), title: title, author: author, kind: 'user', text: text, ruby: ruby || [], colophon: colophon || '', chars: text.replace(/\s/g, '').length, added: Date.now() };
+    var b = { id: 'u' + Date.now().toString(36), title: title, author: author, kind: 'user', rev: 0, text: text, ruby: ruby || [], colophon: colophon || '', chars: text.replace(/\s/g, '').length, added: Date.now() };
     books.push(b);
     dbReq('readwrite', function (s) { return s.put(userBookRecord(b)); });
     return b;
@@ -1286,7 +1296,8 @@ textarea[readonly] { color: var(--muted); }
   document.addEventListener('keydown', function (e) {
     if (playing && document.body.classList.contains('immersive')) { e.preventDefault(); setPlaying(false); return; }   // 没入モードの再生中はどのキーでも止めて戻す
     var tag = (e.target.tagName || '').toLowerCase();
-    if (tag === 'textarea' || (tag === 'input' && e.target.type !== 'range' && e.target.type !== 'radio' && e.target.type !== 'checkbox')) return;
+    if ((tag === 'textarea' && !e.target.readOnly) || (tag === 'input' && e.target.type !== 'range' && e.target.type !== 'radio' && e.target.type !== 'checkbox')) return;
+    if (tag === 'textarea' && e.key !== ' ') return;   // 読み取り専用の本文欄ではスペースだけ再生・一時停止に使う
     if (e.key === ' ') { if (tag === 'button') return; e.preventDefault(); setPlaying(!playing); }
     else if (tag === 'input') return;
     else if (e.key === 'ArrowLeft') { e.preventDefault(); go(idx - 1); }
@@ -1306,7 +1317,7 @@ textarea[readonly] { color: var(--muted); }
     return dbReq('readonly', function (s) { return s.getAll(); });
   }).then(function (list) {
     (list || []).sort(function (a, b) { return a.added - b.added; }).forEach(function (r) {
-      books.push({ id: r.id, title: r.title, author: r.author, kind: 'user', text: r.text, ruby: r.ruby || [], colophon: r.colophon, chars: r.text.replace(/\s/g, '').length, added: r.added });
+      books.push({ id: r.id, title: r.title, author: r.author, kind: 'user', rev: r.rev || 0, text: r.text, ruby: r.ruby || [], colophon: r.colophon, chars: r.text.replace(/\s/g, '').length, added: r.added });
     });
     if (legacyText) {   // 書棚ができる前の本文を移す
       var b = addBook('前回の本文', '', legacyText);
