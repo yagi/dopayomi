@@ -1,7 +1,7 @@
 {
   "name": "Dopayomi 端末版",
   "version": "#21 2026-12-03 14:43 20577e8",
-  "new_install_prompt_erase": false,
+  "new_install_prompt_erase": true,
   "builds": [
     {
       "chipFamily": "ESP32-S3",
