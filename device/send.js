@@ -562,7 +562,7 @@
   // ---- Bluetooth（Web Bluetooth） ----
   // 端末側はメニューで側面のボタンを長押しすると受付を始める。UUID は firmware/src/reader/main.cpp と同じ
   // 端末はコア付属の BLEStream（Nordic UART Service）。UUID は NUS の決まりのもの
-  var BLE_ENABLED = false;   // 端末に受付の操作を割り当てたら true に戻す
+  var BLE_ENABLED = true;   // 端末側はメニューで正面と側面を同時に長押しすると受付に入る
   var BLE_SERVICE = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
   var BLE_RX = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';   // ページ → 端末（write）
   var BLE_TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';   // 端末 → ページ（notify）
@@ -615,7 +615,7 @@
       if (e && e.name === 'NotFoundError') { if (!link) log(''); return; }   // 選ぶ画面を閉じた
       if (device && device.gatt.connected) device.gatt.disconnect();
       if (link) disconnected();
-      log('Bluetooth でつなげませんでした: ' + (e.message || e) + '\n端末のメニューで側面のボタンを長押しして「Bluetooth 受付中」にしてから、もう一度押してください。');
+      log('Bluetooth でつなげませんでした: ' + (e.message || e) + '\n端末のメニューで正面と側面のボタンを同時に長押しして「Bluetooth 受付中」にしてから、もう一度押してください。');
     });
   }
 
@@ -785,7 +785,6 @@
     });
     $('connect').addEventListener('click', function () { if (link) disconnect(); else connectUsb(); });
     $('connectBt').addEventListener('click', function () { if (link) disconnect(); else connectBle(); });
-    // Bluetooth は端末側で受付に入る操作を今は割り当てていないので、ボタンを出さない（実装は残してある）
     if (!navigator.bluetooth || !BLE_ENABLED) $('connectBt').hidden = true;
     $('send').addEventListener('click', sendBook);
     $('showLog').addEventListener('click', showLog);

@@ -8,7 +8,7 @@
 //   一時停止中  再生（その区切りから）—           1区切り戻る      逆向きに再生
 //   メニューと一時停止中は、10秒そのままなら位置を保存してスリープ（USB でつないでいても同じ）
 //   電源オフ・起動は左側面の電源ボタン（本体の電源管理チップが扱う）。起動するとメニューから
-//   Bluetooth の受付（Mode::Ble）は実装を残しているが、今は入る操作を割り当てていない
+//   メニューで正面と側面を同時に長押しすると Bluetooth の受付（Mode::Ble）
 //
 // 本は送った新しいものから最大 MAX_BOOKS 冊（置き場に入るだけ）持つ。あふれたら最後に読んだのが古い本から消す。
 // 本・読んだ位置・速度・明るさはすべて LittleFS に置く（NVS はファームを焼くと消えるので使わない）
@@ -837,6 +837,22 @@ void loop() {
   if (bleActive) pollLink(bleLink);
   bool any = M5.BtnA.wasPressed() || M5.BtnB.wasPressed();
   if (any) idleSince = millis();
+  // 正面と側面の同時押し。押している間（と離した直後の1周）は、ほかのボタン操作として扱わない。
+  // メニューで両方を長押ししたら Bluetooth の受付へ
+  static bool chord = false, chordDone = false, chordEnd = false;
+  bool pa = M5.BtnA.isPressed(), pb = M5.BtnB.isPressed();
+  if (pa && pb) chord = true;
+  if (chord) {
+    if (mode == Mode::Menu && !chordDone && M5.BtnA.pressedFor(HOLD_MS) && M5.BtnB.pressedFor(HOLD_MS)) {
+      chordDone = true;
+      bleStart();
+      if (bleActive) { mode = Mode::Ble; drawBle(); } else toMenu();
+    }
+    if (!pa && !pb) { chord = false; chordDone = false; chordEnd = true; }
+    idleSince = millis();
+    return;
+  }
+  if (chordEnd) { chordEnd = false; return; }   // 離した瞬間のクリックなどを拾わない
   bool usbNow = usbActive();
   if (usbNow != lastUsb) { lastUsb = usbNow; addLog(usbNow ? EV_USB_ON : EV_USB_OFF); }
   else if (millis() - lastLogMs > LOG_TICK_MS) addLog(EV_TICK);
@@ -861,8 +877,6 @@ void loop() {
         drawLines("本を切り替え中…");
         openBest(n);
         toMenu();
-        // Bluetooth の受付（bleStart → Mode::Ble）は今は割り当てなし。戻すときはここか別の操作から
-        //   bleStart(); if (bleActive) { mode = Mode::Ble; drawBle(); } else toMenu();
       } else if (millis() - idleSince > idleLimit()) goToSleep();
       break;
 
