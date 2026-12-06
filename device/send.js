@@ -165,6 +165,15 @@
   function fetchBatt() {
     return command('LOG', 5000).then(function (l) { return mergeBatt(JSON.parse(l)); });
   }
+  function exportLog() {   // 溜めた記録をそのまま JSON で保存する（分析用）
+    var v = loadBatt(), d = new Date();
+    v.exported = d.toISOString();
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(v)], { type: 'application/json' }));
+    a.download = 'dopayomi-battery-' + d.getFullYear() + ('0' + (d.getMonth() + 1)).slice(-2) + ('0' + d.getDate()).slice(-2) + '.json';
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  }
   function showLog() {
     if (!link) return;
     fetchBatt().then(function () {
@@ -800,6 +809,7 @@
     if (!navigator.bluetooth || !BLE_ENABLED) $('connectBt').hidden = true;
     $('send').addEventListener('click', sendBook);
     $('showLog').addEventListener('click', showLog);
+    $('exportLog').addEventListener('click', exportLog);
     if ('serial' in navigator) navigator.serial.addEventListener('disconnect', function (e) { if (link && link.port === e.target) disconnected(); });
     else log('このブラウザは USB での接続に対応していません。PC の Chrome か Edge で開いてください。');
     refreshPreview(); updateSend();

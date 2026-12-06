@@ -52,7 +52,7 @@
     <div id="devBox" hidden>
       <div class="row"><span>端末の本</span><span class="muted" id="devUsage"></span></div>
       <ul id="devList"></ul>
-      <div class="row"><button class="sub" id="showLog" type="button">電池の記録を見る</button><span class="muted" id="logNote"></span></div>
+      <div class="row"><button class="sub" id="showLog" type="button">電池の記録を見る</button><button class="sub" id="exportLog" type="button">書き出す</button><span class="muted" id="logNote"></span></div>
       <div id="logBox" hidden>
         <svg id="logChart" width="100%" viewBox="0 0 640 220" preserveAspectRatio="none"></svg>
         <div class="muted" style="font-size:.85em">線は電池の電圧。紫の帯は眠っていた間、水色の帯は PC と USB でつながっていた間。端末の記録は256件で流れるので、つなぐたびにこのブラウザに溜めている（最大2万件）。端末は電源を切ると内部時計が0に戻るので、そこで区切りが入る。</div>
