@@ -158,7 +158,7 @@
   function battList() {   // 溜めた記録を、区切りの印つきの一列にする
     var L = [];
     loadBatt().segs.forEach(function (sg) {
-      sg.e.forEach(function (x, i) { L.push({ t: x[0], mv: x[1], ev: x[2], usb: !!(x[3] & 1), brk: i === 0, at: sg.epoch != null ? sg.epoch + x[0] * 1000 : null }); });
+      sg.e.forEach(function (x, i) { L.push({ t: x[0], mv: x[1], ev: x[2], usb: !!(x[3] & 1), bright: [4, 8, 64][(x[3] >> 1) & 3], playing: !!(x[3] & 8), cpm: 600 + ((x[3] >> 4) & 7) * 300, brk: i === 0, at: sg.epoch != null ? sg.epoch + x[0] * 1000 : null }); });
     });
     return L;
   }

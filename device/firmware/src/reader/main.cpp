@@ -427,7 +427,7 @@ static void reply(const char* s);
 // 内部時計はディープスリープ中も進む（チップが起きる時刻の管理に使っているもので、記録のために余計に動かしてはいない）。
 // 電源ボタンで切ると 0 に戻るので、起動（ev=1）で区切って見る
 enum : uint8_t { EV_BOOT = 1, EV_WAKE, EV_SLEEP, EV_USB_ON, EV_USB_OFF, EV_TICK };
-struct __attribute__((packed)) LogEnt { uint32_t t; uint16_t mv; uint8_t ev, flags; };   // flags: bit0 USB, bit1-2 明るさ
+struct __attribute__((packed)) LogEnt { uint32_t t; uint16_t mv; uint8_t ev, flags; };   // flags: bit0 USB, bit1-2 明るさの段, bit3 再生中, bit4-6 速度の段
 static constexpr int LOG_N = 256;
 static constexpr uint32_t LOG_TICK_MS = 5 * 60 * 1000;
 static const char* LOG_PATH = "/log.bin";
@@ -447,7 +447,8 @@ static void addLog(uint8_t ev, int mv = -1) {
   e.t = clockSec();
   e.mv = (uint16_t)(mv >= 0 ? mv : M5.Power.getBatteryVoltage());
   e.ev = ev;
-  e.flags = (usbActive() ? 1 : 0) | ((bright & 3) << 1);
+  int sp = (cpm - SPEED_MIN) / SPEED_STEP;
+  e.flags = (usbActive() ? 1 : 0) | ((bright & 3) << 1) | ((mode == Mode::Playing || mode == Mode::Reverse) ? 8 : 0) | ((sp & 7) << 4);
   LG.head = (LG.head + 1) % LOG_N;
   if (LG.count < LOG_N) ++LG.count;
   File f = LittleFS.open(LOG_PATH, "w");
