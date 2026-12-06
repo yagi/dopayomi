@@ -637,13 +637,25 @@
     var p = loadProgress()[id];
     return p ? { offset: p.offset || 0, done: !!p.done } : { offset: 0, done: false };
   }
+  // 2026-12-03（#28）より前に送った本は、book.bin の版の欄に版番号ではなく本文のハッシュ（「字数:16進」）が入っている。
+  // その本は版番号と比べず、いまの本文のハッシュと比べる（同じなら直されていない）
+  function legacyHash(s) {   // 以前の本体の hashText() と同じ（FNV-1a 32bit）
+    var x = 0x811c9dc5;
+    for (var i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 0x01000193) >>> 0; }
+    return s.length + ':' + x.toString(16);
+  }
+  function isEdited(b, d) {
+    var r = String(d.rev == null ? '' : d.rev);
+    if (r.indexOf(':') >= 0) return legacyHash(b.text || '') !== r;
+    return String(b.rev || 0) !== r;
+  }
   // 端末の1冊（d）と書棚の位置を合わせる。前回の同期から動いた方に合わせ、両方動いていたらブラウザを採る
   // （端末には位置を選ぶ操作がないので、ブラウザで動かしたのは意図したものとみなす）。
   // 前回の記録がない本は端末に合わせる。返り値は 'dev'（書棚を端末に合わせた）/ 'shelf'（端末を書棚に合わせた）/ 'same'。
   // 本文の版が端末と違っても（本体で本文を直した）位置は文字位置のまま合わせ、b.edited を立てる
   function syncOne(b, d) {
     return loadText(b).then(function () {
-      b.edited = String(b.rev || 0) !== String(d.rev);
+      b.edited = isEdited(b, d);
       var sh = shelfPos(b.id), last = loadSynced()[b.id];
       var brMoved = !!last && (sh.offset !== last.offset || sh.done !== !!last.done);
       var devMoved = !last || !!d.moved;
