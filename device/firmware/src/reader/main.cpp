@@ -39,7 +39,7 @@ static constexpr uint32_t IDLE_SLEEP_USB_MS = 60 * 1000;  // PC と USB でつ�
 static uint32_t idleLimit() { return usbActive() ? IDLE_SLEEP_USB_MS : IDLE_SLEEP_MS; }
 static constexpr uint32_t HOLD_MS = 450;              // 長押しとみなす時間
 static constexpr int SPEED_MIN = 600, SPEED_MAX = 2400, SPEED_STEP = 300;
-static const uint8_t BRIGHT[] = {8, 16, 150};         // 明るさ3段階（真っ暗向け・暗めの室内・屋外）
+static const uint8_t BRIGHT[] = {4, 8, 64};           // 明るさ3段階（夜・ふだん（電車や明るい室内も）・屋外）
 static constexpr int BRIGHT_N = sizeof(BRIGHT) / sizeof(BRIGHT[0]);
 static constexpr int BRIGHT_DEFAULT = 1;
 static const float RAMP[] = {1.6f, 1.4f, 1.2f, 1.1f};  // 再開直後の助走（表示時間の倍率）

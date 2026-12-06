@@ -83,7 +83,7 @@
   <table class="ops">
     <tr><th></th><th>正面 短押し</th><th>正面 長押し</th><th>側面 短押し</th><th>側面 長押し</th><th>放置</th></tr>
     <tr><th>スリープ</th><td>起きて続きを再生</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
-    <tr><th>メニュー</th><td>再生</td><td>明るさを変える（3段階）</td><td>速度を変える（600〜2400字/分、300字ずつ）</td><td>次の本へ（2冊以上あるとき）</td><td>10秒でスリープ（PC につないでいる間は1分）</td></tr>
+    <tr><th>メニュー</th><td>再生</td><td>明るさを変える（4・8・64 の3段階）</td><td>速度を変える（600〜2400字/分、300字ずつ）</td><td>次の本へ（2冊以上あるとき）</td><td>10秒でスリープ（PC につないでいる間は1分）</td></tr>
     <tr><th>再生中</th><td>メニューへ</td><td>—</td><td>一時停止</td><td>逆向きに再生（離すと一時停止）</td><td>—</td></tr>
     <tr><th>一時停止中</th><td>その区切りから再生</td><td>—</td><td>1区切り戻る</td><td>逆向きに再生</td><td>10秒でスリープ（PC につないでいる間は1分）</td></tr>
     <tr><th>Bluetooth 受付中</th><td>受付をやめてメニューへ</td><td>—</td><td>—</td><td>—</td><td>つながらないまま2分でメニューへ</td></tr>
@@ -103,6 +103,7 @@
 </main>
 <script src="../budoux-ja.js"></script>
 <script src="../seg.js"></script>
-<script src="send.js"></script>
+<!-- send.js はよく変わるので、キャッシュの古い版とページが食い違わないよう毎回読み直す -->
+<script>document.write('<script src="send.js?v=' + Date.now() + '"><\/script>');</script>
 </body>
 </html>
