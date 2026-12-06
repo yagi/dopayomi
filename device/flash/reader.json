@@ -1,6 +1,6 @@
 {
   "name": "Dopayomi 端末版",
-  "version": "#32 2026-12-07 00:11 9c3faff",
+  "version": "#33 2026-12-07 00:25 c0e8075",
   "new_install_prompt_erase": true,
   "builds": [
     {
