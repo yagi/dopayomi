@@ -375,6 +375,7 @@ static uint32_t remainingMs() {   // 今の速さで、今の区切りから最�
   for (uint32_t i = cur; i < hdr->unit_count; ++i) ms += durationMs(unitAt(i));
   return (uint32_t)(ms > 0xFFFFFFFFULL ? 0xFFFFFFFFULL : ms);
 }
+static int batteryPct();
 static void drawMenu() {
   if (!hdr) { drawLines("本が入っていません", "Dopayomi の「端末に送る」から"); return; }
   const lgfx::IFont* L = &fonts::lgfxJapanGothicP_16;   // ラベル・単位
@@ -408,7 +409,7 @@ static void drawMenu() {
     }
   }
   snprintf(b, sizeof(b), "%d", BRIGHT[bright]);
-  snprintf(d, sizeof(d), "%d", (int)M5.Power.getBatteryLevel());
+  snprintf(d, sizeof(d), "%d", batteryPct());
   drawRow(122, {{"明るさ", L, lo}, {b, M, hi}, {"　電池", L, lo}, {d, M, hi}, {"%", L, lo}});
   drawBuild();
   canvas.pushSprite(0, 0);
@@ -466,6 +467,47 @@ static void cmdLog() {
   reply(r.c_str());
 }
 
+// ---------- 電池の残り ----------
+// 使い切りテスト（2026-12-07、明るさ8・600字/分で再生しっぱなし、約2時間7分）で測った
+// 「再生中の電圧 → 止まるまでの残り時間の割合」の表を、点のあいだは直線でつないで使う。
+// 再生中でないとき（メニュー・起きた直後）は負荷が軽く電圧が高めに出るので、差し引いてから当てはめる。
+static const int16_t BATT_MV[]  = {3300, 3405, 3450, 3525, 3570, 3630, 3700, 3760, 3820, 3885, 3955, 4015};
+static const int8_t  BATT_PCT[] = {   0,    6,   10,   18,   25,   33,   41,   49,   61,   73,   84,  100};
+static constexpr int BATT_N = sizeof(BATT_MV) / sizeof(BATT_MV[0]);
+static constexpr int LIGHT_LOAD_MV = 30;   // メニューなど負荷が軽いときに差し引く分（記録からの目安）
+static float mvToPct(int mv) {
+  if (mv <= BATT_MV[0]) return 0;
+  if (mv >= BATT_MV[BATT_N - 1]) return 100;
+  int k = 1;
+  while (BATT_MV[k] < mv) ++k;
+  return BATT_PCT[k - 1] + (float)(BATT_PCT[k] - BATT_PCT[k - 1]) * (mv - BATT_MV[k - 1]) / (BATT_MV[k] - BATT_MV[k - 1]);
+}
+RTC_DATA_ATTR static float battShown = -1;   // 表示している値（ディープスリープをまたいで持つ）
+static uint32_t battLastMs = 0;
+static bool battFresh = true;                // 起きてから最初の1回
+static bool externalPower() { return usbActive() || (int)M5.Power.isCharging() == 1; }   // isCharging は版により bool か列挙（1 が充電中）
+// 2秒ごとに測って、ならした値を更新する。電池だけで動いている間は増やさない
+// （ただし10ポイント以上高ければ、寝ている間に充電されたとみなして受け入れる）
+static void battSample(int mv = -1, int lighten = -1) {
+  if (mv < 0) mv = M5.Power.getBatteryVoltage();
+  if (mv <= 0) return;
+  if (lighten < 0) lighten = (mode == Mode::Playing || mode == Mode::Reverse) ? 0 : LIGHT_LOAD_MV;
+  float p = mvToPct(mv - lighten);
+  if (battShown < 0 || (battFresh && p > battShown + 10)) battShown = p;
+  else {
+    float next = battShown + (p - battShown) * 0.15f;
+    if (externalPower() || next < battShown) battShown = next;
+  }
+  battFresh = false;
+  battLastMs = millis();
+}
+static void battTick() { if (millis() - battLastMs > 2000) battSample(); }
+static int batteryPct() {
+  if (battShown < 0) battSample();
+  int v = (int)(battShown + 0.5f);
+  return v < 0 ? 0 : v > 100 ? 100 : v;
+}
+
 // ---------- 眠る ----------
 static void goToSleep() {
   saveState();
@@ -474,6 +516,10 @@ static void goToSleep() {
   M5.Display.sleep();
   M5.Display.waitDisplay();
   M5.Power.M5pm1.setLedEnLevel(false);   // 緑のランプを消す（効くかは実機で確認）
+  // 寝ている間の電源を絞る: L3B（液晶まわり。PM1 の gpio2 = reg 0x11 bit2）と 5V 昇圧（EXT_5V）を切る。
+  // ESP32・ボタンのプルアップは L2 なので起床には影響しない。起床はリセットなので M5.begin() が L3B を戻す
+  M5.Power.setExtOutput(false);
+  M5.In_I2C.bitOff(0x6E, 0x11, 0x04, 100000);
   while (M5.BtnA.isPressed()) { M5.update(); delay(10); }   // 押しっぱなしで即起床しないように
   delay(30);
   rtc_gpio_init(WAKE_PIN);
@@ -805,8 +851,10 @@ static void pollLink(Link& l) {
 // ---------- setup / loop ----------
 void setup() {
   auto cfg = M5.config();
+  cfg.output_power = false;   // Grove / Hat の 5V 出力は使わない
   M5.begin(cfg);
   int bootMv = M5.Power.getBatteryVoltage();   // 画面の負荷がかかる前に測る
+  battSample(bootMv, 2 * LIGHT_LOAD_MV);       // 休んだあとの電圧なので多めに差し引く
   usbBegin();
   M5.BtnA.setHoldThresh(HOLD_MS);
   M5.BtnB.setHoldThresh(HOLD_MS);
@@ -854,6 +902,7 @@ void loop() {
     return;
   }
   if (chordEnd) { chordEnd = false; return; }   // 離した瞬間のクリックなどを拾わない
+  battTick();
   bool usbNow = usbActive();
   if (usbNow != lastUsb) { lastUsb = usbNow; addLog(usbNow ? EV_USB_ON : EV_USB_OFF); }
   else if (millis() - lastLogMs > LOG_TICK_MS) addLog(EV_TICK);
