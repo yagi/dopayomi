@@ -39,9 +39,9 @@ static constexpr uint32_t IDLE_SLEEP_USB_MS = 60 * 1000;  // PC と USB でつ�
 static uint32_t idleLimit() { return usbActive() ? IDLE_SLEEP_USB_MS : IDLE_SLEEP_MS; }
 static constexpr uint32_t HOLD_MS = 450;              // 長押しとみなす時間
 static constexpr int SPEED_MIN = 600, SPEED_MAX = 2400, SPEED_STEP = 300;
-static const uint8_t BRIGHT[] = {4, 8, 64};           // 明るさ3段階（夜・ふだん（電車や明るい室内も）・屋外）
+static const uint8_t BRIGHT[] = {1, 2, 3, 4, 5, 10, 20, 64};   // 明るさ8段階（暗い順。夜は1〜5、ふだんは10か20、屋外は64）
 static constexpr int BRIGHT_N = sizeof(BRIGHT) / sizeof(BRIGHT[0]);
-static constexpr int BRIGHT_DEFAULT = 1;
+static constexpr int BRIGHT_DEFAULT = 5;   // 10
 static const float RAMP[] = {1.6f, 1.4f, 1.2f, 1.1f};  // 再開直後の助走（表示時間の倍率）
 static constexpr int RAMP_N = sizeof(RAMP) / sizeof(RAMP[0]);
 static constexpr int MARGIN = 4;                      // 左右の余白(px)
@@ -428,7 +428,7 @@ static void reply(const char* s);
 // 内部時計はディープスリープ中も進む（チップが起きる時刻の管理に使っているもので、記録のために余計に動かしてはいない）。
 // 電源ボタンで切ると 0 に戻るので、起動（ev=1）で区切って見る
 enum : uint8_t { EV_BOOT = 1, EV_WAKE, EV_SLEEP, EV_USB_ON, EV_USB_OFF, EV_TICK };
-struct __attribute__((packed)) LogEnt { uint32_t t; uint16_t mv; uint8_t ev, flags; };   // flags: bit0 USB, bit1-2 明るさの段, bit3 再生中, bit4-6 速度の段
+struct __attribute__((packed)) LogEnt { uint32_t t; uint16_t mv; uint8_t ev, flags; };   // flags: bit0 USB, bit1-2 明るさの段の下位2ビット, bit3 再生中, bit4-6 速度の段, bit7 明るさの段の上位ビット
 static constexpr int LOG_N = 256;
 static constexpr uint32_t LOG_TICK_MS = 5 * 60 * 1000;
 static const char* LOG_PATH = "/log.bin";
@@ -449,7 +449,7 @@ static void addLog(uint8_t ev, int mv = -1) {
   e.mv = (uint16_t)(mv >= 0 ? mv : M5.Power.getBatteryVoltage());
   e.ev = ev;
   int sp = (cpm - SPEED_MIN) / SPEED_STEP;
-  e.flags = (usbActive() ? 1 : 0) | ((bright & 3) << 1) | ((mode == Mode::Playing || mode == Mode::Reverse) ? 8 : 0) | ((sp & 7) << 4);
+  e.flags = (usbActive() ? 1 : 0) | ((bright & 3) << 1) | ((bright & 4) << 5) | ((mode == Mode::Playing || mode == Mode::Reverse) ? 8 : 0) | ((sp & 7) << 4);
   LG.head = (LG.head + 1) % LOG_N;
   if (LG.count < LOG_N) ++LG.count;
   File f = LittleFS.open(LOG_PATH, "w");
