@@ -198,16 +198,16 @@ static uint8_t* expandDpy2(const uint8_t* b, size_t size, size_t* outSize) {
   uint32_t p = ud, up = 0, start = 0;
   for (uint32_t k = 0; k < nu; ++k) {
     if (k % blk == 0) start = rd32(ui + 12 * (k / blk) + 4);
-    uint8_t c = b[p++], cnt, fl, pa, le, tr; uint16_t n, gap;
-    if (c < 255) { const uint8_t* q = b + ci + 7 * c; cnt = q[0]; fl = q[1]; pa = q[2]; n = q[3]; le = q[4]; tr = q[5]; gap = q[6]; }
-    else { const uint8_t* q = b + p; cnt = q[0]; fl = q[1]; pa = q[2]; n = q[3] | q[4] << 8; le = q[5]; tr = q[6]; gap = q[7] | q[8] << 8; p += 9; }
+    uint8_t c = b[p++], cnt, fl, pa, le, tr; uint16_t n; int32_t gap;   // gap は符号つき（足したハイフンの分だけ負になる）
+    if (c < 255) { const uint8_t* q = b + ci + 7 * c; cnt = q[0]; fl = q[1]; pa = q[2]; n = q[3]; le = q[4]; tr = q[5]; gap = (int8_t)q[6]; }
+    else { const uint8_t* q = b + p; cnt = q[0]; fl = q[1]; pa = q[2]; n = q[3] | q[4] << 8; le = q[5]; tr = q[6]; gap = (int16_t)(q[7] | q[8] << 8); p += 9; }
     ((uint32_t*)(o + nui))[k] = up;
     UnitHead* u = (UnitHead*)(o + nud + up);
     u->flags = fl; u->pause = pa; u->n = n; u->start = start; u->count = cnt; u->lead = le; u->trail = tr;
     uint16_t* ids = (uint16_t*)(o + nud + up + sizeof(UnitHead));
     for (uint32_t j = 0; j < cnt; ++j) { uint16_t x = b[p++]; if (x >= K) x = K + ((x - K) << 8 | b[p++]); ids[j] = x; }
     up += sizeof(UnitHead) + 2 * cnt;
-    start += cnt + gap;
+    start = (uint32_t)((int32_t)start + cnt + gap);
   }
   *outSize = total;
   return o;
