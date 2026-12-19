@@ -1,0 +1,36 @@
+# 区切り → book.bin（DPY1）→ DPY2 → 展開、を同梱の全冊で確かめる（device/test/dpy2-roundtrip.js、十数冊で数秒）
+# 区切り方・送るページ・本が変わったときと、手動で回す
+name: device test
+
+on:
+  push:
+    paths:
+      - 'seg.js'
+      - 'budoux-ja.js'
+      - 'books/**'
+      - 'device/send.js'
+      - 'device/test/**'
+      - '.github/workflows/device-test.yml'
+  pull_request:
+    paths:
+      - 'seg.js'
+      - 'budoux-ja.js'
+      - 'books/**'
+      - 'device/send.js'
+      - 'device/test/**'
+      - '.github/workflows/device-test.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  roundtrip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 全冊の DPY2 の試験
+        run: node device/test/dpy2-roundtrip.js

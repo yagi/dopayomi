@@ -11,7 +11,7 @@
 | `budoux-ja.js`・`kuromoji.js`・`dict/` | 生成物（`npm run build`）。すぐ使えるようにコミットしてある |
 | `books/` | 同梱の本（`build/aozora_books.py` で作る）。`index.json` が書棚の一覧 |
 | `lens/` | Chrome 拡張 Dopayomi Lens。読み画面（`reader.html`・`app.js`・`seglib.js`）は本体から生成する |
-| `device/` | 端末版（M5StickS3）。本体から独立していて、このフォルダと `.github/workflows/device.yml` を消せば外せる |
+| `device/` | 端末版（M5StickS3）。本体から独立していて、このフォルダと `.github/workflows/device.yml`・`device-test.yml` を消せば外せる |
 
 ## 変更するときの約束
 
@@ -30,3 +30,4 @@
 
 - 本体は `fetch` で本と辞書を読むので、ファイルを直接開かずにウェブサーバー経由で開く（例: `python3 -m http.server`）。
 - 区切りのロジックは Node で確かめられる: `node -e "const s=require('./seg.js'); ..."`。
+- 区切り方（`seg.js`）か送るページ（`device/send.js`）を変えたら `node device/test/dpy2-roundtrip.js`。送るページの区切り → book.bin → DPY2 → 展開が、同梱の全冊で元と一致するかを確かめる（数秒。字形は描かずに仮の画像を使う）。push と PR でも Actions（`device-test.yml`）が回る。
