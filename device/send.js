@@ -464,8 +464,9 @@
     });
     var cntH = {}, firstAt = {};
     heads.forEach(function (h, k) {
-      if (h[0] < 1 || h[0] > 64 || h[6] < 0) throw new Error('DPY2: 区切り ' + k + ' が変');
-      if (Math.max.apply(null, h) < 256) { var key = h.join(','); if (!cntH[key]) { cntH[key] = 0; firstAt[key] = k; } cntH[key]++; }
+      // gap は負にもなる（長い語を割って足したハイフンは本文にないので、次の start が字数より近い）
+      if (h[0] < 1 || h[0] > 64 || h[6] < -32768 || h[6] > 32767) throw new Error('DPY2: 区切り ' + k + ' が変');
+      if (Math.max.apply(null, h.slice(0, 6)) < 256 && h[6] >= -128 && h[6] <= 127) { var key = h.join(','); if (!cntH[key]) { cntH[key] = 0; firstAt[key] = k; } cntH[key]++; }
     });
     var common = Object.keys(cntH).sort(function (a, c) { return cntH[c] - cntH[a] || firstAt[a] - firstAt[c]; }).slice(0, 255);
     var cid = {}; common.forEach(function (key, k) { cid[key] = k; });
@@ -480,15 +481,15 @@
       var h = heads[k], key = h.join(',');
       if (key in cid) udat.push(cid[key]);
       else {
-        if (h[3] > 65535 || h[6] > 65535) throw new Error('DPY2: 区切り ' + k + ' が大きすぎる');
-        udat.push(255, h[0], h[1], h[2], h[3] & 255, h[3] >> 8, h[4], h[5], h[6] & 255, h[6] >> 8);
+        if (h[3] > 65535) throw new Error('DPY2: 区切り ' + k + ' が大きすぎる');
+        udat.push(255, h[0], h[1], h[2], h[3] & 255, h[3] >> 8, h[4], h[5], h[6] & 255, (h[6] >> 8) & 255);
       }
       u.ids.forEach(function (g) {
         var r = newId[g];
         if (r < K) udat.push(r); else { r -= K; udat.push(K + (r >> 8), r & 255); }
       });
     });
-    var ctab = []; common.forEach(function (key) { key.split(',').forEach(function (v) { ctab.push(+v); }); });
+    var ctab = []; common.forEach(function (key) { key.split(',').forEach(function (v) { ctab.push(+v & 255); }); });   // gap は符号つき 1 バイト
     // 字形：2 ビットの画素を 4 ビットの符号で詰める（0 と 3 の連続をまとめる）
     var gtab = [], gdat = [];
     order.forEach(function (g) {
