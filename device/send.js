@@ -436,6 +436,101 @@
     return { bytes: u8, glyphs: g.list.length, units: units.length, H: g.H };
   }
 
+  // DPY1 → DPY2（FORMAT.md の「DPY2」）。中身は同じで小さい。端末が INFO で dpy2 を返すときだけ使う
+  function toDpy2(b1) {
+    var dv1 = new DataView(b1.buffer, b1.byteOffset, b1.byteLength);
+    function r16(p) { return dv1.getUint16(p, true); }
+    function r32(p) { return dv1.getUint32(p, true); }
+    var H = r16(6), ng = r32(8), nu = r32(12), gi = r32(16), gd = r32(20), ui = r32(24), ud = r32(28), tl = r32(32);
+    var tOff = r32(44), pause = r16(36), BLK = 64, P100 = [0, 125, 250, 400];
+    var U = [], use = new Uint32Array(ng);
+    for (var i = 0; i < nu; i++) {
+      var at = ud + r32(ui + 4 * i), cnt = r16(at + 8), ids = [];
+      for (var k = 0; k < cnt; k++) { var g = r16(at + 12 + 2 * k); ids.push(g); use[g]++; }
+      U.push({ flags: b1[at], pause: b1[at + 1], n: r16(at + 2), start: r32(at + 4), lead: b1[at + 10], trail: b1[at + 11], ids: ids });
+    }
+    var order = []; for (i = 0; i < ng; i++) order.push(i);
+    order.sort(function (a, c) { return use[c] - use[a] || a - c; });
+    var newId = new Uint32Array(ng); order.forEach(function (g, k) { newId[g] = k; });
+    var K = 255, best = -1;
+    for (var t = 1; t < 256; t++) {
+      if ((256 - t) * 256 < ng - t) continue;
+      var s = 0; for (i = 0; i < ng; i++) s += use[i] * (newId[i] < t ? 1 : 2);
+      if (best < 0 || s < best) { best = s; K = t; }
+    }
+    var heads = U.map(function (u, k) {
+      var nxt = k + 1 < nu ? U[k + 1].start : tl;
+      return [u.ids.length, u.flags, u.pause, u.n, u.lead, u.trail, nxt - u.start - u.ids.length];
+    });
+    var cntH = {}, firstAt = {};
+    heads.forEach(function (h, k) {
+      if (h[0] < 1 || h[0] > 64 || h[6] < 0) throw new Error('DPY2: 区切り ' + k + ' が変');
+      if (Math.max.apply(null, h) < 256) { var key = h.join(','); if (!cntH[key]) { cntH[key] = 0; firstAt[key] = k; } cntH[key]++; }
+    });
+    var common = Object.keys(cntH).sort(function (a, c) { return cntH[c] - cntH[a] || firstAt[a] - firstAt[c]; }).slice(0, 255);
+    var cid = {}; common.forEach(function (key, k) { cid[key] = k; });
+    var udat = [], idx = [];
+    function p32(arr, v) { arr.push(v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255); }
+    function weight(u) { return Math.max(Math.floor(u.n * 60000 * 85 / 100), 250 * 900) + Math.floor((u.pause < 4 ? P100[u.pause] : 0) * 60000 * pause / 10000); }
+    U.forEach(function (u, k) {
+      if (k % BLK === 0) {
+        var w = 0; for (var j = k; j < Math.min(nu, k + BLK); j++) w += weight(U[j]);
+        p32(idx, udat.length); p32(idx, u.start); p32(idx, w);
+      }
+      var h = heads[k], key = h.join(',');
+      if (key in cid) udat.push(cid[key]);
+      else {
+        if (h[3] > 65535 || h[6] > 65535) throw new Error('DPY2: 区切り ' + k + ' が大きすぎる');
+        udat.push(255, h[0], h[1], h[2], h[3] & 255, h[3] >> 8, h[4], h[5], h[6] & 255, h[6] >> 8);
+      }
+      u.ids.forEach(function (g) {
+        var r = newId[g];
+        if (r < K) udat.push(r); else { r -= K; udat.push(K + (r >> 8), r & 255); }
+      });
+    });
+    var ctab = []; common.forEach(function (key) { key.split(',').forEach(function (v) { ctab.push(+v); }); });
+    // 字形：2 ビットの画素を 4 ビットの符号で詰める（0 と 3 の連続をまとめる）
+    var gtab = [], gdat = [];
+    order.forEach(function (g) {
+      var w = r16(gi + 8 * g), off = gd + r32(gi + 8 * g + 4), rb = (w + 3) >> 2, px = [];
+      if (w > 255) throw new Error('DPY2: 字の幅が 255 を超える');
+      for (var y = 0; y < H; y++) for (var x = 0; x < w; x++) px.push((b1[off + y * rb + (x >> 2)] >> (6 - 2 * (x & 3))) & 3);
+      var last = px.length - 1; while (last >= 0 && !px[last]) last--;
+      var nib = [], q = 0;
+      while (q <= last) {
+        var v = px[q], e = q; while (e <= last && px[e] === v) e++;
+        var r = e - q; q = e;
+        if (v === 0) {
+          while (r) {
+            if (r <= 7) { nib.push(r - 1); r = 0; }
+            else if (r <= 23) { nib.push(7, r - 8); r = 0; }
+            else { var m = Math.min(r, 279); nib.push(8, (m - 24) >> 4, (m - 24) & 15); r -= m; }
+          }
+        } else if (v === 3) {
+          while (r) {
+            if (r <= 4) { nib.push(8 + r); r = 0; }
+            else { var m2 = Math.min(r, 20); nib.push(13, m2 - 5); r -= m2; }
+          }
+        } else { while (r--) nib.push(13 + v); }
+      }
+      if (nib.length & 1) nib.push(0);
+      p32(gtab, w | (gdat.length << 8));
+      for (var z = 0; z < nib.length; z += 2) gdat.push((nib[z] << 4) | nib[z + 1]);
+    });
+    p32(gtab, gdat.length << 8);
+    var title = tOff ? b1.subarray(tOff) : new Uint8Array(0);
+    var HDR = 256, ngi = HDR, ngd = ngi + gtab.length, nui = ngd + gdat.length, nci = nui + idx.length, nud = nci + ctab.length;
+    var nto = nud + udat.length, total = nto + title.length;
+    var out = new Uint8Array(total), dv = new DataView(out.buffer);
+    out.set(b1.subarray(0, HDR), 0);
+    out.set([68, 80, 89, 50], 0);   // DPY2
+    dv.setUint32(16, ngi, true); dv.setUint32(20, ngd, true); dv.setUint32(24, nui, true); dv.setUint32(28, nud, true);
+    dv.setUint32(44, title.length ? nto : 0, true);
+    out[51] = K; out[52] = common.length; out[53] = BLK; out[54] = 0; out[55] = 0;
+    out.set(gtab, ngi); out.set(gdat, ngd); out.set(idx, nui); out.set(ctab, nci); out.set(udat, nud); out.set(title, nto);
+    return out;
+  }
+
   // 端末と同じ置き方で 1 区切りを描く（プレビュー用）
   function drawPreview(t) {
     var cv = $('preview'), ctx = cv.getContext('2d');
@@ -741,6 +836,7 @@
       });
     }).then(function () { return segmentBook(b); }).then(function (chunks) {
       bin = encodeBook(b, chunks);
+      if (dev && dev.dpy2) bin.bytes = toDpy2(bin.bytes);   // 対応する端末には小さい形式で送る（中身は同じ）
       log('送っています… 0%（' + bin.units + '区切り・' + bin.glyphs + '字種・' + Math.round(bin.bytes.length / 1024) + 'KB）');
       // 端末は同じ ID の本を置き換え、無ければ足す（入らなければ、最後に読んだのが古い本から消す）
       return command('PUT ' + bin.bytes.length + ' ' + b.id);
@@ -818,5 +914,5 @@
   init();
 
   // 検証用（Node やブラウザのコンソールから使う）
-  window.DopayomiDevice = { drawLog: drawLog, tableLog: tableLog, mergeBatt: mergeBatt, battList: battList, encodeBook: encodeBook, segmentBook: segmentBook, loadText: loadText, view: view, st: st, books: function () { return books; } };
+  window.DopayomiDevice = { drawLog: drawLog, tableLog: tableLog, mergeBatt: mergeBatt, battList: battList, encodeBook: encodeBook, toDpy2: toDpy2, segmentBook: segmentBook, loadText: loadText, view: view, st: st, books: function () { return books; } };
 })();

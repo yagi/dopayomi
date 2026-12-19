@@ -125,6 +125,94 @@ static bool validBook(const uint8_t* b, size_t size) {
   return true;
 }
 
+// DPY2（FORMAT.md）：置き場では小さく持ち、開くときに DPY1 の形に広げる（中身は同じ。以降の処理は DPY1 のまま）
+static uint8_t* expandDpy2(const uint8_t* b, size_t size, size_t* outSize) {
+  if (size < sizeof(Header)) return nullptr;
+  const Header* h = (const Header*)b;
+  if (memcmp(h->magic, "DPY2", 4) != 0 || h->version != 1) return nullptr;
+  const uint32_t H = h->glyph_h, ng = h->glyph_count, nu = h->unit_count;
+  const uint32_t gi = h->glyph_index_off, gd = h->glyph_data_off, ui = h->unit_index_off, ud = h->unit_data_off;
+  const uint8_t K = b[51], nc = b[52], blk = b[53];
+  if (!H || H > 135 || !ng || ng > 65535 || !nu || !K || !blk) return nullptr;
+  const uint32_t nb = (nu + blk - 1) / blk, ci = ui + 12 * nb;
+  if (gi + 4ULL * (ng + 1) > size || gd > size || ci + 7ULL * nc > size || ud > size) return nullptr;
+  auto rd32 = [&](uint32_t p) { return (uint32_t)b[p] | b[p + 1] << 8 | b[p + 2] << 16 | (uint32_t)b[p + 3] << 24; };
+  // 1 回目：大きさを数える（字形はそのまま、区切りは字数の合計）
+  uint64_t gBytes = 0;
+  for (uint32_t k = 0; k < ng; ++k) gBytes += (uint64_t)((b[gi + 4 * k] + 3) >> 2) * H;
+  uint64_t idsTotal = 0;
+  {
+    uint32_t p = ud;
+    for (uint32_t k = 0; k < nu; ++k) {
+      if (p >= size) return nullptr;
+      uint8_t c = b[p++], cnt;
+      if (c < 255) { if (c >= nc) return nullptr; cnt = b[ci + 7 * c]; }
+      else { if (p + 9 > size) return nullptr; cnt = b[p]; p += 9; }
+      if (!cnt || cnt > 64) return nullptr;
+      for (uint32_t j = 0; j < cnt; ++j) { if (p >= size) return nullptr; if (b[p++] >= K) { if (p >= size) return nullptr; ++p; } }
+      idsTotal += cnt;
+    }
+  }
+  const uint32_t tOff = h->title_img_off;
+  const size_t tLen = tOff && tOff < size ? size - tOff : 0;
+  const uint64_t ngi = 256, ngd = ngi + 8ULL * ng, nui = ngd + gBytes, nud = nui + 4ULL * nu, nto = nud + 12ULL * nu + 2 * idsTotal;
+  const uint64_t total = nto + tLen;
+  if (total > 32u * 1024 * 1024) return nullptr;
+  uint8_t* o = (uint8_t*)ps_malloc(total);
+  if (!o) o = (uint8_t*)malloc(total);
+  if (!o) return nullptr;
+  memset(o, 0, total);
+  memcpy(o, b, 256);
+  memcpy(o, "DPY1", 4);
+  Header* oh = (Header*)o;
+  oh->glyph_index_off = ngi; oh->glyph_data_off = ngd; oh->unit_index_off = nui; oh->unit_data_off = nud;
+  oh->title_img_off = tLen ? nto : 0;
+  memset(oh->reserved, 0, sizeof(oh->reserved));
+  if (tLen) memcpy(o + nto, b + tOff, tLen);
+  // 字形：4 ビットの符号を 2 ビットの画素に戻す
+  uint32_t gp = 0;
+  for (uint32_t k = 0; k < ng; ++k) {
+    const uint32_t w = b[gi + 4 * k], a = rd32(gi + 4 * k) >> 8, e = rd32(gi + 4 * k + 4) >> 8, rb = (w + 3) >> 2;
+    GlyphIdx* gx = (GlyphIdx*)(o + ngi + 8 * k);
+    gx->w = w; gx->pad = 0; gx->off = gp;
+    uint8_t* out = o + ngd + gp;
+    gp += rb * H;
+    if (e <= a || gd + e > size) continue;
+    const uint8_t* s = b + gd + a;
+    const uint32_t nn = 2 * (e - a), totalPx = w * H;
+    auto nib = [&](uint32_t j) { return (s[j >> 1] >> ((j & 1) ? 0 : 4)) & 15; };
+    uint32_t j = 0, p = 0;
+    while (j < nn && p < totalPx) {
+      uint32_t c = nib(j++), v = 0, r;
+      if (c <= 6) r = c + 1;
+      else if (c == 7) { if (j >= nn) break; r = 8 + nib(j++); }
+      else if (c == 8) { if (j + 1 >= nn) break; r = 24 + (nib(j) << 4 | nib(j + 1)); j += 2; }
+      else if (c <= 12) { v = 3; r = c - 8; }
+      else if (c == 13) { if (j >= nn) break; v = 3; r = 5 + nib(j++); }
+      else { v = c - 13; r = 1; }
+      if (!v) { p += r; continue; }
+      while (r-- && p < totalPx) { uint32_t y = p / w, x = p - y * w; out[y * rb + (x >> 2)] |= v << (6 - 2 * (x & 3)); ++p; }
+    }
+  }
+  // 区切り
+  uint32_t p = ud, up = 0, start = 0;
+  for (uint32_t k = 0; k < nu; ++k) {
+    if (k % blk == 0) start = rd32(ui + 12 * (k / blk) + 4);
+    uint8_t c = b[p++], cnt, fl, pa, le, tr; uint16_t n, gap;
+    if (c < 255) { const uint8_t* q = b + ci + 7 * c; cnt = q[0]; fl = q[1]; pa = q[2]; n = q[3]; le = q[4]; tr = q[5]; gap = q[6]; }
+    else { const uint8_t* q = b + p; cnt = q[0]; fl = q[1]; pa = q[2]; n = q[3] | q[4] << 8; le = q[5]; tr = q[6]; gap = q[7] | q[8] << 8; p += 9; }
+    ((uint32_t*)(o + nui))[k] = up;
+    UnitHead* u = (UnitHead*)(o + nud + up);
+    u->flags = fl; u->pause = pa; u->n = n; u->start = start; u->count = cnt; u->lead = le; u->trail = tr;
+    uint16_t* ids = (uint16_t*)(o + nud + up + sizeof(UnitHead));
+    for (uint32_t j = 0; j < cnt; ++j) { uint16_t x = b[p++]; if (x >= K) x = K + ((x - K) << 8 | b[p++]); ids[j] = x; }
+    up += sizeof(UnitHead) + 2 * cnt;
+    start += cnt + gap;
+  }
+  *outSize = total;
+  return o;
+}
+
 static String bookPath(int i) { return String("/b/") + i + ".bin"; }
 static bool loadBook(int i) {
   freeBook();
@@ -137,6 +225,13 @@ static bool loadBook(int i) {
   if (!b) { f.close(); return false; }
   size_t got = f.read(b, size);
   f.close();
+  if (got == size && size >= 4 && memcmp(b, "DPY2", 4) == 0) {   // 小さい形式 → 広げる
+    size_t n = 0;
+    uint8_t* x = expandDpy2(b, size, &n);
+    free(b);
+    if (!x) return false;
+    b = x; size = got = n;
+  }
   if (got != size || !validBook(b, size)) { free(b); return false; }
   book = b; bookSize = size; hdr = (const Header*)b;
   return true;
@@ -199,7 +294,7 @@ static void saveState() {
 static bool readHeader(int i, Header& h) {
   File f = LittleFS.open(bookPath(i), "r");
   if (!f) return false;
-  bool ok = f.read((uint8_t*)&h, sizeof(h)) == sizeof(h) && memcmp(h.magic, "DPY1", 4) == 0;
+  bool ok = f.read((uint8_t*)&h, sizeof(h)) == sizeof(h) && (memcmp(h.magic, "DPY1", 4) == 0 || memcmp(h.magic, "DPY2", 4) == 0);
   f.close();
   h.id[sizeof(h.id) - 1] = 0; h.rev[sizeof(h.rev) - 1] = 0; h.title[sizeof(h.title) - 1] = 0;
   return ok;
@@ -682,7 +777,7 @@ static String jsonStr(const char* v) {
 // 入っている本をすべて（送られた順）。cur:1 が開いている本
 static void cmdInfo() {
   syncCur();
-  String r = "{\"fw\":" + jsonStr(DPY_BUILD) + ",\"cpm\":" + String(cpm);
+  String r = "{\"fw\":" + jsonStr(DPY_BUILD) + ",\"dpy2\":1,\"cpm\":" + String(cpm);
   r += ",\"fs\":{\"total\":" + String((uint32_t)LittleFS.totalBytes()) + ",\"used\":" + String((uint32_t)LittleFS.usedBytes()) + "}";
   r += ",\"books\":[";
   bool first = true;
