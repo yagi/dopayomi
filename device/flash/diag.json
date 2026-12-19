@@ -1,6 +1,6 @@
 {
   "name": "Dopayomi 端末版（診断用）",
-  "version": "#35 2026-12-13 13:59 6636648",
+  "version": "#37 2026-12-20 08:38 3ad5b4f",
   "new_install_prompt_erase": true,
   "builds": [
     {
