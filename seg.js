@@ -76,17 +76,66 @@ function boundary(a, b) {
   return 1;
 }
 
-function splitLong(phrase, maxLen, terms) {
-  var total = plain(phrase).length;
-  var target = total / Math.ceil(total / maxLen);                    // 均等に近い長さで割る
-  var pieces = [], cur = '';
-  // 割ってよい位置を語の切れ目から選ぶ。ただし複合語の内側（カタカナ語の途中、カタカナ語＋漢字1〜2字、ひとまとめ指定の語）は切らない
+// 長い語をどこで割るか。lim.word: 和語・カタカナ語などをこの字数まで割らない。lim.latin: 英単語をこの字数まで割らない
+var WORD_MAX = 12, LATIN_MAX = 12;
+var HY = '\ue000';   // 割った英単語の後ろに足すハイフンの目印（本文にない字。区切りにするときに「-」に直す）
+function wordLimits(opts) {
+  return { word: +opts.wordMax || WORD_MAX, latin: +opts.latinMax || LATIN_MAX };
+}
+// 語の切れ目で分ける。ただし複合語の内側（カタカナ語の途中、カタカナ語＋漢字1〜2字、ひとまとめ指定の語）は切らない
+function wordToks(phrase, terms) {
   var toks = [];
   protect(tokenize(phrase), terms || []).forEach(function (tok) {
     var prev = toks.length ? toks[toks.length - 1] : '';
     var kataPrev = /[\u30a1-\u30faー]$/.test(prev);
-    if ((kataPrev && /^([\u30a1-\u30faー]+|・)$/.test(tok)) || (/・$/.test(prev) && /^[\u30a1-\u30fa]/.test(tok))) toks[toks.length - 1] += tok;   // モル＋ダウ、ドルフィン・ホテル
+    if ((kataPrev && /^([\u30a1-\u30faー]+|[・＝=])$/.test(tok)) || (/[・＝=]$/.test(prev) && /^[\u30a1-\u30fa]/.test(tok))) toks[toks.length - 1] += tok;   // モル＋ダウ、ドルフィン・ホテル、ジャン＝ポール
     else if (kataPrev && /^[\u4e00-\u9fff]{1,2}/.test(tok)) toks[toks.length - 1] += tok;          // モルダウ＋河
+    else toks.push(tok);
+  });
+  return toks;
+}
+function isLatin(tok) { return RE_LATIN_WORD.test(tok) && /[A-Za-zÀ-ɏ]/.test(tok); }
+function tooLong(tok, lim) {
+  if (RE_LATIN_WORD.test(tok)) return isLatin(tok) && tok.length > lim.latin;   // 数字だけの並びは割らない
+  return plain(tok).length > lim.word;
+}
+// 区切りの中に、割らない長さを超える語があるか（重さが目安に収まっていても割るため）
+function hasLongWord(phrase, terms, lim) {
+  if (plain(phrase).length <= Math.min(lim.word, lim.latin)) return false;
+  return wordToks(phrase, terms).some(function (t) { return tooLong(t, lim); });
+}
+// 長すぎる1語を割る。・＝（英単語ではもとからあるハイフン）の位置で割れるならそこで、なければ均等に割る。
+// 英単語を途中で割ったときは、前の切れ端の後ろにハイフンの目印を付ける（Sentimen- / talisme）
+function breakWord(tok, lim) {
+  var latin = RE_LATIN_WORD.test(tok), max = latin ? lim.latin : lim.word;
+  var parts = tok.match(latin ? /[^\-]+-*|-+/g : /[^・＝=]+[・＝=]*|[・＝=]+/g) || [tok];
+  var out = [], cur = '';
+  parts.forEach(function (p) {   // 区切り記号の位置で、上限に収まるかぎりつなげる
+    if (cur && plain(cur + p).length > max) { out.push(cur); cur = ''; }
+    cur += p;
+  });
+  if (cur) out.push(cur);
+  var res = [];
+  out.forEach(function (p) {
+    var arr = Array.from(p), n = plain(p).length;
+    if (n <= max) { res.push(p); return; }
+    var k = Math.ceil(arr.length / max), size = Math.ceil(arr.length / k);   // 均等に近い長さで割る
+    for (var i = 0; i < arr.length; i += size) {
+      var piece = arr.slice(i, i + size).join('');
+      res.push(latin && i + size < arr.length ? piece + HY : piece);
+    }
+  });
+  return res;
+}
+
+function splitLong(phrase, maxLen, terms, lim) {
+  lim = lim || { word: WORD_MAX, latin: Infinity };
+  var total = plain(phrase).length;
+  var target = total / Math.ceil(total / maxLen);                    // 均等に近い長さで割る
+  var pieces = [], cur = '';
+  var toks = [];
+  wordToks(phrase, terms).forEach(function (tok) {   // 長すぎる語は、先に割ってから並べる
+    if (tooLong(tok, lim)) breakWord(tok, lim).forEach(function (p) { toks.push(p); });
     else toks.push(tok);
   });
   function flush() {
@@ -102,18 +151,16 @@ function splitLong(phrase, maxLen, terms) {
       return;
     }
     if (RE_OPEN.test(tok)) { if (plain(cur).length >= target) flush(); cur += tok; return; }
-    var arr = Array.from(tok), hard = RE_LATIN_WORD.test(tok) ? Infinity : Math.max(maxLen, 12);   // 1語は12字まで割らない。欧文の単語は長さによらず割らない
-    while (arr.length > hard) { flush(); cur += arr.splice(0, hard).join(''); flush(); }
-    tok = arr.join('');
     var n = plain(cur).length;
     var attachable = RE_HIRA.test(tok) && tok.length <= 2;           // 助詞はなるべく前に残す
     if (n && (n + tok.length > maxLen || (n >= target && !attachable))) flush();
     cur += tok;
+    if (tok.slice(-1) === HY) flush();   // 割った英単語の続きは次の区切りへ
   });
   flush();
   if (cur) { if (pieces.length) pieces[pieces.length - 1] += cur; else pieces.push(cur); }
   for (var i = pieces.length - 1; i >= 0 && pieces.length > 1; i--) {   // 1字だけの切れ端を残さない
-    if (plain(pieces[i]).length > 1) continue;
+    if (plain(pieces[i]).length > 1 || (i > 0 && pieces[i - 1].slice(-1) === HY)) continue;
     if (i > 0) { pieces[i - 1] += pieces[i]; pieces.splice(i, 1); }
     else { pieces[1] = pieces[0] + pieces[1]; pieces.splice(0, 1); }
   }
@@ -194,6 +241,7 @@ function detectTerms(text, parser) {
 function segmentBunsetsu(text, maxLen, opts) {
   var chunks = [];
   var terms = (opts.terms || []).filter(function (t) { return t.length > 1; });
+  var wlim = wordLimits(opts);
   opts.detected = opts.auto ? detectTerms(text, opts.parser) : [];
   terms = terms.concat(opts.detected);
   text.split(/\n+/).forEach(function (line) {
@@ -257,7 +305,11 @@ function segmentBunsetsu(text, maxLen, opts) {
     }
     var start = chunks.length;
     joined.forEach(function (j) {
-      if (weight(j.t) > maxLen * 1.25) splitLong(j.t, Math.ceil(maxLen * 1.25), terms).forEach(function (p) { chunks.push({ t: p, para: false }); });
+      if (weight(j.t) > maxLen * 1.25 || hasLongWord(j.t, terms, wlim)) splitLong(j.t, Math.ceil(maxLen * 1.25), terms, wlim).forEach(function (p) {
+        if (p.indexOf(HY) < 0) { chunks.push({ t: p, para: false }); return; }
+        var t = p.split(HY).join('-');   // 足したハイフンは本文にないので、その字数を add に持つ（本文の位置を求めるときに数えない）
+        chunks.push({ t: t, para: false, add: p.split(HY).length - 1 });
+      });
       else chunks.push({ t: j.t, para: false });
     });
     if (chunks.length > start) chunks[chunks.length - 1].para = true;
