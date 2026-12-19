@@ -20,12 +20,12 @@
   var $ = function (id) { return document.getElementById(id); };
   var el = { chunk: $('chunk'), stage: $('stage'), seek: $('seek'), pos: $('pos'), remain: $('remain'), play: $('play'),
     text: $('text'), preview: $('preview'), cpm: $('cpm'), cpmOut: $('cpmOut'), maxLen: $('maxLen'), maxLenOut: $('maxLenOut'),
-    maxLenLabel: $('maxLenLabel'), maxLenHint: $('maxLenHint'), pause: $('pause'), pauseOut: $('pauseOut'), merge: $('merge'), ruby: $('ruby'), autofull: $('autofull'), autofullBox: $('autofullBox'), immersive: $('immersive'), follow: $('follow'), fsKanji: $('fsKanji'), fsKanjiOut: $('fsKanjiOut'), fsKana: $('fsKana'), fsKanaOut: $('fsKanaOut'), terms: $('terms'), auto: $('auto'), detected: $('detected'), modeHint: $('modeHint') };
+    maxLenLabel: $('maxLenLabel'), wordMax: $('wordMax'), wordMaxOut: $('wordMaxOut'), latinMax: $('latinMax'), latinMaxOut: $('latinMaxOut'), maxLenHint: $('maxLenHint'), pause: $('pause'), pauseOut: $('pauseOut'), merge: $('merge'), ruby: $('ruby'), autofull: $('autofull'), autofullBox: $('autofullBox'), immersive: $('immersive'), follow: $('follow'), fsKanji: $('fsKanji'), fsKanjiOut: $('fsKanjiOut'), fsKana: $('fsKana'), fsKanaOut: $('fsKanaOut'), terms: $('terms'), auto: $('auto'), detected: $('detected'), modeHint: $('modeHint') };
 
   // スマホ（指で操作する小さな画面）では文字を大きめに始める
   var isPhone = false;
   try { isPhone = window.matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) <= 760; } catch (e) {}
-  var st = { v3: true, v4: true, v5: true, mode: 'bunsetsu', cpm: 1300, maxLen: 5, pause: 1.2, sfont: 'auto', dir: 'h', immersive: true, autofull: false, skin: 'dopa', ruby: true, follow: true, fsKanji: 70, fsKana: 65, merge: true, terms: '', auto: true, book: 'sample' };
+  var st = { v3: true, v4: true, v5: true, mode: 'bunsetsu', cpm: 1300, maxLen: 5, wordMax: 12, latinMax: 12, pause: 1.2, sfont: 'auto', dir: 'h', immersive: true, autofull: false, skin: 'dopa', ruby: true, follow: true, fsKanji: 70, fsKana: 65, merge: true, terms: '', auto: true, book: 'sample' };
   if (isPhone) { st.fsKanji = 100; st.fsKana = 90; }
   var legacyText = null;   // 書棚ができる前に保存していた本文（あれば「前回の本文」として書棚に移す）
   try {
@@ -57,7 +57,7 @@
     chunks.forEach(function (c) {
       while (p < text.length && /\s/.test(text[p])) p++;
       c.start = p;
-      for (var k = 0; k < c.t.length && p < text.length; k++) {
+      for (var k = 0; k < c.t.length - (c.add || 0) && p < text.length; k++) {   // 区切りの末尾に足したハイフン（add 字）は本文にない
         while (p < text.length && /\s/.test(text[p]) && !/\s/.test(c.t[k])) p++;
         p++;
       }
@@ -135,7 +135,7 @@
     var mode = st.mode === 'pos' && !window.BudouXJa && kuro.state !== 'ready' ? 'bunsetsu' : st.mode;
     var terms = st.terms.split(/[\s、,，]+/).filter(Boolean);
     rubyBases().forEach(function (t) { terms.push(t); });   // ルビの付いた語は区切りの途中で割らない
-    var opts = { merge: st.merge, parser: currentParser(), auto: st.auto, terms: terms };
+    var opts = { merge: st.merge, parser: currentParser(), auto: st.auto, terms: terms, wordMax: st.wordMax, latinMax: st.latinMax >= 21 ? Infinity : st.latinMax };
     chunks = segment(cur.text, mode, st.maxLen, opts);
     assignStarts();
     var det = opts.detected || [];
@@ -161,7 +161,7 @@
     var R = cur.ruby;
     if (!R || !R.length || c.start == null) return [];
     var text = cur.text, off = [], p = c.start;
-    for (var k = 0; k < c.t.length; k++) {   // 区切りの各文字が本文の何文字目か（空白は区切りに含まれない）
+    for (var k = 0; k < c.t.length - (c.add || 0); k++) {   // 区切りの各文字が本文の何文字目か（空白は区切りに含まれない）
       while (p < text.length && /\s/.test(text[p]) && !/\s/.test(c.t[k])) p++;
       off.push(p); p++;
     }
@@ -281,6 +281,8 @@
     el.maxLen.value = st.maxLen; el.maxLenOut.textContent = phraseMode() ? st.maxLen : st.maxLen + '字';
     el.maxLenLabel.textContent = st.mode === 'fixed' ? '1区切りの字数' : phraseMode() ? '1区切りの目安' : '1区切りの上限';
     el.maxLenHint.textContent = MAXLEN_HINTS[st.mode];
+    el.wordMax.value = st.wordMax; el.wordMaxOut.textContent = st.wordMax + '字'; el.wordMax.disabled = !phraseMode();
+    el.latinMax.value = st.latinMax; el.latinMaxOut.textContent = st.latinMax >= 21 ? '割らない' : st.latinMax + '字'; el.latinMax.disabled = !phraseMode();
     el.pause.value = st.pause; el.pauseOut.textContent = st.pause === 0 ? 'なし' : '×' + st.pause.toFixed(1);
     el.ruby.checked = st.ruby; el.stage.classList.toggle('noruby', !st.ruby); el.immersive.checked = st.immersive; el.autofull.checked = st.autofull; el.follow.checked = st.follow; el.merge.checked = st.merge; el.merge.disabled = !phraseMode(); el.auto.checked = st.auto; el.auto.disabled = el.terms.disabled = !phraseMode(); if (el.terms.value !== st.terms) el.terms.value = st.terms; el.stage.classList.toggle('f-mincho', st.sfont === 'mincho'); el.stage.classList.toggle('f-gothic', st.sfont === 'gothic'); el.stage.classList.toggle('vert', st.dir === 'v');
     var dr = document.querySelector('input[name="dir"][value="' + st.dir + '"]'); if (dr) dr.checked = true;
@@ -321,6 +323,8 @@
   var rebuildTimer = null;
   function rebuildSoon() { clearTimeout(rebuildTimer); rebuildTimer = setTimeout(function () { rebuild(true); }, 200); }   // 長い本でスライダーが重くならないように
   el.maxLen.addEventListener('input', function () { st.maxLen = +el.maxLen.value; syncUI(); rebuildSoon(); save(); });
+  el.wordMax.addEventListener('input', function () { st.wordMax = +el.wordMax.value; syncUI(); rebuildSoon(); save(); });
+  el.latinMax.addEventListener('input', function () { st.latinMax = +el.latinMax.value; syncUI(); rebuildSoon(); save(); });
   el.merge.addEventListener('change', function () { st.merge = el.merge.checked; rebuild(true); save(); });
   el.auto.addEventListener('change', function () { st.auto = el.auto.checked; rebuild(true); save(); });
   el.terms.addEventListener('input', function () { st.terms = el.terms.value; rebuildSoon(); save(); });

@@ -7,7 +7,7 @@
 
   // ================= 本体と共有しているもの =================
   // 本体の index.html と同じ既定値・同じ保存先。本体側を変えたらここも合わせる
-  var ST_DEFAULT = { mode: 'bunsetsu', cpm: 1300, maxLen: 5, pause: 1.2, sfont: 'auto', skin: 'dopa', fsKanji: 70, fsKana: 65, merge: true, terms: '', auto: true };
+  var ST_DEFAULT = { mode: 'bunsetsu', cpm: 1300, maxLen: 5, wordMax: 12, latinMax: 12, pause: 1.2, sfont: 'auto', skin: 'dopa', fsKanji: 70, fsKana: 65, merge: true, terms: '', auto: true };
   var st = Object.assign({}, ST_DEFAULT);
   try { Object.assign(st, JSON.parse(localStorage.getItem('rsvp-ja-2') || 'null') || {}); } catch (e) {}
   var PROG_KEY = 'dopayomi-progress';
@@ -21,7 +21,7 @@
     chunks.forEach(function (c) {
       while (p < text.length && /\s/.test(text[p])) p++;
       c.start = p;
-      for (var k = 0; k < c.t.length && p < text.length; k++) {
+      for (var k = 0; k < c.t.length - (c.add || 0) && p < text.length; k++) {   // 区切りの末尾に足したハイフン（add 字）は本文にない
         while (p < text.length && /\s/.test(text[p]) && !/\s/.test(c.t[k])) p++;
         p++;
       }
@@ -296,7 +296,7 @@
       var mode = st.mode === 'pos' && !tk ? 'bunsetsu' : st.mode;
       var parser = st.mode === 'pos' && tk ? { parse: function (s) { return posPhrases(tk.tokenize(s)); } } : window.BudouXJa;
       var terms = (st.terms || '').split(/[\s、,，]+/).filter(Boolean).concat(rubyBases(b.text, b.ruby));
-      var chunks = segment(b.text, mode, st.maxLen, { merge: st.merge, parser: parser, auto: st.auto, terms: terms });
+      var chunks = segment(b.text, mode, st.maxLen, { merge: st.merge, parser: parser, auto: st.auto, terms: terms, wordMax: st.wordMax, latinMax: st.latinMax >= 21 ? Infinity : st.latinMax });
       assignStarts(chunks, b.text);
       return chunks;
     });
