@@ -71,6 +71,7 @@
       books = r[1].map(function (b) { return { id: b.id, title: b.title, author: b.author, kind: 'user', rev: b.rev || 0, text: b.text, ruby: b.ruby || [] }; })
         .concat(r[0].map(function (b) { return { id: b.id, title: b.title, author: b.author, kind: 'aozora', rev: 0 }; }));
       renderShelf();
+      pruneSizes();
       queueSizes();
     });
   }
@@ -264,12 +265,12 @@
       var li = document.createElement('li');
       if (sel && sel.id === b.id) li.className = 'sel';
       var t = document.createElement('span'); t.className = 't';
-      t.textContent = (b.title || '（無題）') + (b.author ? '　' + b.author : '') + (b.kind === 'user' ? '（追加）' : '');
+      t.textContent = (b.title || '（無題）') + (b.author ? '　' + b.author : '');
       var s = document.createElement('span'); s.className = 's';
-      var marks = [pctText(prog[b.id])];
+      var marks = (b.kind === 'user' ? ['追加'] : []).concat(pctText(prog[b.id]));
       var db = devBook(b.id);
       if (db) marks.push(db.cur ? '端末で開いている' : '端末に入っている');
-      var z = sizeCache[sizeKey(b)];   // 今の書体・大きさ・区切り方で作ったときの大きさ（送る形式で）
+      var z = sizeCache[b.id + '|' + sizeSettings()];   // 今の書体・大きさ・区切り方で作ったときの大きさ（送る形式で）
       if (z) marks.push(kb(dev && !dev.dpy2 ? z.d1 : z.d2));
       s.textContent = marks.join('・');
       li.appendChild(t); li.appendChild(s);
@@ -278,10 +279,25 @@
     });
   }
 
-  // 書棚の本の大きさ：送るときと同じ作り方で、裏で 1 冊ずつ作って測る（書体・大きさ・区切り方を変えたら測り直す）
+  // 書棚の本の大きさ：送るときと同じ作り方で、裏で 1 冊ずつ作って測る（書体・大きさ・区切り方を変えたら測り直す）。
+  // 測った結果は本ごとに localStorage に残し、本文と設定が同じなら次からは測らない。書棚にない本の分は消す
+  var SIZES_KEY = 'dopayomi-device-sizes';
   var sizeCache = {}, sizeQueue = [], sizeBusy = false, sizeTimer = 0;
-  function sizeKey(b) {
-    return [b.id, b.rev || 0, view.font, view.size, st.mode, st.maxLen, st.merge, st.auto, st.terms, st.wordMax, st.latinMax].join('|');
+  function sizeSettings() {   // 大きさを変える設定
+    return [view.font, view.size, st.fsKanji, st.fsKana, st.mode, st.maxLen, st.merge, st.auto, st.terms, st.wordMax, st.latinMax].join('|');
+  }
+  function textHash(s) {   // 本文が変わったかを見るため（FNV-1a と長さ）
+    var h = 2166136261;
+    for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return (h >>> 0).toString(36) + '.' + s.length;
+  }
+  function loadSizes() { try { return JSON.parse(localStorage.getItem(SIZES_KEY) || '{}') || {}; } catch (e) { return {}; } }
+  function saveSizes(all) { try { localStorage.setItem(SIZES_KEY, JSON.stringify(all)); } catch (e) {} }
+  function pruneSizes() {   // もう書棚にない本の分を消す
+    var all = loadSizes(), ids = {}, changed = false;
+    books.forEach(function (b) { ids[b.id] = 1; });
+    Object.keys(all).forEach(function (id) { if (!ids[id]) { delete all[id]; changed = true; } });
+    if (changed) saveSizes(all);
   }
   function queueSizes() {
     clearTimeout(sizeTimer);
@@ -291,15 +307,19 @@
     var b = sizeQueue.shift();
     if (!b) { sizeBusy = false; return; }
     sizeBusy = true;
-    var k = sizeKey(b);
+    var set = sizeSettings(), k = b.id + '|' + set;
     if (sizeCache[k]) { nextSize(); return; }
-    setTimeout(function () {   // 1 冊ごとに画面へ戻す
-      loadText(b).then(function () { return segmentBook(b); }).then(function (chunks) {
-        var bin = encodeBook(b, chunks);
-        sizeCache[k] = { d1: bin.bytes.length, d2: toDpy2(bin.bytes).length };
-        renderShelf();
-      }).catch(function () {}).then(nextSize);
-    }, 30);
+    loadText(b).then(function () {
+      var key = set + '|' + textHash(b.text), saved = loadSizes()[b.id];
+      if (saved && saved.key === key) { sizeCache[k] = saved; renderShelf(); return; }   // 前に測ったまま
+      return new Promise(function (res) { setTimeout(res, 30); })   // 1 冊ごとに画面へ戻す
+        .then(function () { return segmentBook(b); }).then(function (chunks) {
+          var bin = encodeBook(b, chunks), z = { key: key, d1: bin.bytes.length, d2: toDpy2(bin.bytes).length };
+          sizeCache[k] = z;
+          var all = loadSizes(); all[b.id] = z; saveSizes(all);
+          renderShelf();
+        });
+    }).catch(function () {}).then(nextSize);
   }
 
   // ================= 区切り =================
