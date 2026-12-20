@@ -71,6 +71,7 @@
       books = r[1].map(function (b) { return { id: b.id, title: b.title, author: b.author, kind: 'user', rev: b.rev || 0, text: b.text, ruby: b.ruby || [] }; })
         .concat(r[0].map(function (b) { return { id: b.id, title: b.title, author: b.author, kind: 'aozora', rev: 0 }; }));
       renderShelf();
+      queueSizes();
     });
   }
   function loadText(b) {
@@ -268,11 +269,37 @@
       var marks = [pctText(prog[b.id])];
       var db = devBook(b.id);
       if (db) marks.push(db.cur ? '端末で開いている' : '端末に入っている');
+      var z = sizeCache[sizeKey(b)];   // 今の書体・大きさ・区切り方で作ったときの大きさ（送る形式で）
+      if (z) marks.push(kb(dev && !dev.dpy2 ? z.d1 : z.d2));
       s.textContent = marks.join('・');
       li.appendChild(t); li.appendChild(s);
       li.addEventListener('click', function () { select(b); });
       ul.appendChild(li);
     });
+  }
+
+  // 書棚の本の大きさ：送るときと同じ作り方で、裏で 1 冊ずつ作って測る（書体・大きさ・区切り方を変えたら測り直す）
+  var sizeCache = {}, sizeQueue = [], sizeBusy = false, sizeTimer = 0;
+  function sizeKey(b) {
+    return [b.id, b.rev || 0, view.font, view.size, st.mode, st.maxLen, st.merge, st.auto, st.terms, st.wordMax, st.latinMax].join('|');
+  }
+  function queueSizes() {
+    clearTimeout(sizeTimer);
+    sizeTimer = setTimeout(function () { sizeQueue = books.slice(); if (!sizeBusy) nextSize(); }, 600);
+  }
+  function nextSize() {
+    var b = sizeQueue.shift();
+    if (!b) { sizeBusy = false; return; }
+    sizeBusy = true;
+    var k = sizeKey(b);
+    if (sizeCache[k]) { nextSize(); return; }
+    setTimeout(function () {   // 1 冊ごとに画面へ戻す
+      loadText(b).then(function () { return segmentBook(b); }).then(function (chunks) {
+        var bin = encodeBook(b, chunks);
+        sizeCache[k] = { d1: bin.bytes.length, d2: toDpy2(bin.bytes).length };
+        renderShelf();
+      }).catch(function () {}).then(nextSize);
+    }, 30);
   }
 
   // ================= 区切り =================
@@ -566,6 +593,7 @@
   var previewChunks = null;
   function refreshPreview() {
     $('sizeOut').textContent = view.size + 'px';
+    queueSizes();   // 書体・大きさで本の大きさが変わる
     var list = previewChunks || [{ t: 'はっきりと' }, { t: '感じることができる。' }];
     var longest = list.slice(0, 400).reduce(function (a, c) { return c.t.length > a.length ? c.t : a; }, '');
     var sample = list.length > 3 ? list[Math.min(3, list.length - 1)].t : list[0].t;
